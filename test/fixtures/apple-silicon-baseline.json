@@ -235,6 +235,6 @@
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
     "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
     "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
-    "scripts/pi-live-reconnect.mjs": "eff930d7a324b4cff542e07b3ccc56066cafe1e9c77e511f47936dae5063a5a9"
+    "scripts/pi-live-reconnect.mjs": "c39ca559e1129113c59dc2a0a97b96dbd33842d694a9abb93a2443d6de92e4dc"
   }
 }

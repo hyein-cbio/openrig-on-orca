@@ -12,6 +12,7 @@ import { readLivePiPanel } from './pi-live-browser-state.mjs'
 const plugin = 'local.openrig-for-orca'
 const guestSelector = '[data-plugin-panel-surface] webview[title="OpenRig for Orca"]'
 const probeName = 'test.pi-live.reconnect-probe'
+const setupGateMs = 15000
 
 export async function instrumentReconnectWorker(stage) {
   // Wrap only the disposable stage, using the public worker API rather than webview IPC.
@@ -24,11 +25,19 @@ const observed = new Set(['pi-live.start', 'pi-live.read', 'pi-live.stop', 'setu
 export default function (orca) {
   const calls = [], stopReplies = []
   let observing = false, gate
-  orca.panels.handle(${JSON.stringify(probeName)}, ({ action }) => {
+  orca.panels.handle(${JSON.stringify(probeName)}, ({ action, deadline }) => {
+    if (action === 'release') {
+      if (!gate?.pending || gate.pending.aborted || Date.now() >= gate.deadline) throw new Error('Reconnect setup gate is not pending or has expired')
+      gate.pending = undefined // Acknowledge at most one release while the setup request is still live.
+      gate.events.dispatchEvent(new Event('release'))
+      return { released: true }
+    }
     if (action === 'begin' && !observing) observing = true
-    else if (action === 'arm' && observing && !gate) gate = new EventTarget()
-    else if (action === 'release' && gate) gate.dispatchEvent(new Event('release'))
-    else if (action !== 'snapshot') throw new Error('Invalid reconnect probe state')
+    else if (action === 'arm' && observing && !gate) {
+      const remaining = deadline - Date.now()
+      if (!Number.isSafeInteger(deadline) || remaining <= 0 || remaining > ${setupGateMs}) throw new Error('Invalid or expired reconnect setup deadline')
+      gate = { deadline, events: new EventTarget() }
+    } else if (action !== 'snapshot') throw new Error('Invalid reconnect probe state')
     return { calls, stopReplies }
   })
   activate({ ...orca, panels: { ...orca.panels, handle(name, handler) {
@@ -40,8 +49,14 @@ export default function (orca) {
         calls.push({ name, input })
       }
       if (capture && name === 'setup.execute' && gate) {
-        try { await once(gate, 'release', { signal: AbortSignal.any([context.signal, AbortSignal.timeout(15000)]) }) }
-        finally { gate = undefined }
+        try {
+          const remaining = gate.deadline - Date.now()
+          if (remaining <= 0) throw new Error('Reconnect setup gate expired before dispatch')
+          const signal = AbortSignal.any([context.signal, AbortSignal.timeout(remaining)])
+          signal.throwIfAborted()
+          gate.pending = signal
+          await once(gate.events, 'release', { signal })
+        } finally { gate = undefined }
       }
       const output = await handler(input, context)
       if (capture && name === 'pi-live.stop') stopReplies.push({ id: input.id, stopped: output?.stopped === true })
@@ -267,7 +282,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     if (!select || select.disabled || ![...select.options].some(o => o.value === ${JSON.stringify(value)})) return false;
     select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true`), true, `Cannot select ${selector}`)
   const enabled = selector => until(async () => assert.equal(await panel(`const control = document.querySelector(${JSON.stringify(selector)}); return Boolean(control && !control.disabled && !control.hidden)`), true, `Waiting for ${selector}`))
-  const probe = (action = 'snapshot') => request(probeName, { action })
+  const probe = (action = 'snapshot', deadline) => request(probeName, { action, deadline })
   const calls = async () => (await probe()).calls
   const expectStopped = async ids => {
     const { calls, stopReplies } = await probe()
@@ -307,19 +322,32 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     assert.deepEqual(review, { action: 'launch-seat', workspaceId: workspace.id, spec: '', podKey: pod.key, instanceKey: scope.instanceKey, seatKey: seat.key })
     check('pi-live-review-keeps-follow', 'The real browser displayed an append during same-seat review with the original follow ID and no stop or execution')
 
-    // Hold the real setup handler after dispatch so visibility is lost before any receipt.
-    await probe('arm')
-    await click('#startup-risk'); await click('#confirm-operation')
-    await until(async () => assert.equal((await calls()).filter(call => call.name === 'setup.execute').length, 1))
+    // Share one deadline with the parked worker, including dispatch, hide and stop verification.
+    await click('#startup-risk')
+    const deadline = Date.now() + setupGateMs
+    const remaining = () => {
+      const ms = deadline - Date.now()
+      assert.ok(ms > 0, 'Reconnect setup deadline expired before verification and release')
+      return ms
+    }
+    const untilGate = async verify => {
+      await until(async () => { await verify(); remaining() }, remaining())
+      remaining() // A probe or CDP call can finish after the polling deadline.
+    }
+    await probe('arm', deadline)
+    remaining()
+    await click('#confirm-operation')
+    await untilGate(async () => assert.equal((await calls()).filter(call => call.name === 'setup.execute').length, 1))
     await host('guest.style.display = "none"; return true')
-    await until(async () => {
+    await untilGate(async () => {
       assert.equal(await host('return guest.style.display'), 'none')
       const live = await snapshot()
       assert.equal(live.paused, true)
       assert.deepEqual(live.rows, [])
       await expectStopped([follow])
     })
-    await probe('release')
+    remaining()
+    assert.deepEqual(await probe('release'), { released: true }, 'The worker must accept release before waiting for a result receipt')
     const terminalId = await until(async () => {
       const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
       assert.match(receipt, /Visibility: shown/)
