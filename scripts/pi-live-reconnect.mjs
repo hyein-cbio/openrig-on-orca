@@ -239,6 +239,7 @@ async function seedPiFixture(root, config, rig, workspace) {
   const replacement = path.join(sessions, '02-replacement.jsonl')
   const marker = { exact: 'Exact SQLite session', review: 'Appended during seat review', hidden: 'Appended while Dashboard was hidden',
     decoy: 'Ineligible newer sibling', replacement: 'SQLite-authorized replacement' }
+  const replacementContent = record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement)
   const resultMarker = `PI_RECONNECT_FIXTURE_${randomUUID().replaceAll('-', '')}`
   const launchReceipt = path.join(root, 'pi-fixture-launch.json')
   const setRunner = (sessionFile, sessionId) => writeFile(path.join(state, 'runner-state.json'), JSON.stringify({
@@ -305,9 +306,15 @@ if (args[0] === '--version' || (args[0] === 'ps' && args.includes('--no-cleanup'
     rigId, podId, logicalId, session, marker, resultMarker, launchReceipt, launchArgs, rigPath,
     append: text => appendFile(exact, entry(text)),
     verifyInitial: () => verifyToken(exact),
-    verifyReplacement: () => verifyToken(replacement),
+    async verifyReplacement() {
+      await verifyToken(replacement)
+      assert.equal(await readFile(replacement, 'utf8'), replacementContent)
+      const runner = JSON.parse(await readFile(path.join(state, 'runner-state.json'), 'utf8'))
+      assert.equal(runner.sessionFile, replacement)
+      assert.equal(runner.sessionId, 'replacement')
+    },
     async replaceRunner() {
-      await writeFile(replacement, record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement))
+      await writeFile(replacement, replacementContent)
       await setRunner(replacement, 'replacement')
     },
     async recordReplacement() {

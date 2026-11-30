@@ -49,7 +49,7 @@
     "scripts/build-visualizer.mjs": "7330fab5ce16d904f3e2e214d4c857b6aa3853ee4b4f9b778e948917764b7d02",
     "scripts/ci-support.mjs": "98372c024a77c79d2898f9a0c97a907015dc56a7f5bf1c4dbfdcd6021ef62c94",
     "scripts/preview-topology.mjs": "649d024123a963b2e27b984b7e48c174fff3bdfb471fae358e52ff13105135df",
-    "scripts/sandbox.mjs": "31ae96b2893cfe78d720be93c3746ce842a519a8a504b09f20540d94ce839fea",
+    "scripts/sandbox.mjs": "8ba8d8fe1bae0e90182904708578cd3b38f18eeb4803c7cdac543b139701e879",
     "scripts/scan-secrets.mjs": "337456268ab5249ea4682aaabd05718676609a89962ecca38bfc6747950e8a6d",
     "scripts/stage.mjs": "6f82e7a732f89aabd4d227c86d3afe6bb9a92df3cd4bce5a5b6f81a7ff11721c",
     "scripts/visualizer-inputs.mjs": "bbbad94634733c60a3002972848928bd77b087a6f2aeacaa6a0741130d7f514a",
@@ -235,7 +235,7 @@
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
     "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
     "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
-    "scripts/pi-live-reconnect.mjs": "c6d75b2564798dae82fe01a0e206c060ebb6395930cf9764693ab164cd803e49",
+    "scripts/pi-live-reconnect.mjs": "2170340a754b49b579a7ac24c6223fe43e9ba9647c0302da5a13595c03e19a09",
     "test/native-inventory-outage.test.mjs": "a9a50366a0fa176dddec8fee32313a0145742ef62ccc73d9309360733dd2f41b",
     "test/pi-reconnect-report.test.mjs": "0d005ac96886f978d7b1fb9ae2c6932239126946eb6664722e3c5cd330a2087e"
   }
