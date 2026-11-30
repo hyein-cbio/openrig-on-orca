@@ -46,6 +46,36 @@ test('failed reads retain and label the last-good snapshot, back off, and never 
   assert.equal(JSON.stringify(f.state.observation).includes('PRIVATE_FIXTURE'), false); assert.equal(f.session.podConnected(), false)
   f.session.dispose()
 })
+test('manual outage invalidates a prepared message, retains its draft and requires a new review after recovery', async t => {
+  const f = await fixture(); t.after(() => f.session.dispose())
+  f.session.editInput('instructionSeat', seat.key)
+  f.session.editInput('instruction', 'Preserve the unsent request')
+  await f.session.prepare('send-message')
+  const previous = f.state.inventory, previousPlan = f.state.plan
+  assert.ok(previousPlan)
+
+  f.mode('fail'); await f.session.refreshPods()
+  assert.equal(f.state.inventory, previous)
+  assert.equal(f.state.podKey, podKey)
+  assert.equal(f.session.observationStatus().seatsStale, true)
+  assert.equal(f.state.plan, null)
+  assert.equal(f.session.canPrepare('send-message'), false)
+  await f.session.confirm()
+  await f.session.prepare('send-message')
+  assert.equal(f.calls.filter(call => call.name === 'setup.prepare').length, 1)
+
+  f.mode(''); await f.session.refreshPods()
+  assert.equal(f.session.observationStatus().seatsStale, false)
+  assert.equal(f.state.plan, null)
+  assert.equal(f.state.input.instructionSeat, seat.key)
+  assert.equal(f.session.canPrepare('send-message'), true)
+  await f.session.prepare('send-message')
+  assert.notEqual(f.state.plan, previousPlan)
+  assert.deepEqual(f.calls.filter(call => call.name === 'setup.prepare').map(call => call.input), Array(2).fill({
+    action: 'send-message', workspaceId: 'work', spec: '', podKey, instanceKey, seatKey: seat.key, message: 'Preserve the unsent request'
+  }))
+  assert.equal(f.calls.some(call => call.name === 'setup.execute' || call.name === 'pods.connect'), false)
+})
 test('relationship failures preserve previous connections independently of successful fresh seat observations', async () => {
   const f = await fixture(), previous = f.state.relations, at = f.state.observation.relationsAt
   f.mode('edges-fail'); f.seat({ ...seat, activity: 'working' }); f.session.setAutoRefresh(true); await f.clock.advance(REFRESH_MS)

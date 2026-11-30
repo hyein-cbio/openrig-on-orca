@@ -6,6 +6,7 @@ import { appendFile, mkdir, readFile, realpath, rename, stat, symlink, utimes, w
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { readPiIdentity } from '../src/pi-session-native.mjs'
 import { instanceDirectory } from '../src/runtime.mjs'
 import { readLivePiPanel } from './pi-live-browser-state.mjs'
 
@@ -239,11 +240,15 @@ async function seedPiFixture(root, config, rig, workspace) {
   const replacement = path.join(sessions, '02-replacement.jsonl')
   const marker = { exact: 'Exact SQLite session', review: 'Appended during seat review', hidden: 'Appended while Dashboard was hidden',
     decoy: 'Ineligible newer sibling', replacement: 'SQLite-authorized replacement' }
+  const replacementContent = record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement)
   const resultMarker = `PI_RECONNECT_FIXTURE_${randomUUID().replaceAll('-', '')}`
   const launchReceipt = path.join(root, 'pi-fixture-launch.json')
-  const setRunner = (sessionFile, sessionId) => writeFile(path.join(state, 'runner-state.json'), JSON.stringify({
-    ready: true, launchId: randomUUID(), sessionFile, sessionId
-  }))
+  let replacementRunner = null
+  const setRunner = async (sessionFile, sessionId) => {
+    const runner = { ready: true, launchId: randomUUID(), sessionFile, sessionId }
+    await writeFile(path.join(state, 'runner-state.json'), JSON.stringify(runner))
+    return runner
+  }
   await mkdir(sessions, { recursive: true })
   await writeFile(exact, record('session', { version: 3, id: 'exact' }) + entry(marker.exact))
   await writeFile(decoy, record('session', { version: 3, id: 'newer' }) + entry(marker.decoy))
@@ -305,9 +310,21 @@ if (args[0] === '--version' || (args[0] === 'ps' && args.includes('--no-cleanup'
     rigId, podId, logicalId, session, marker, resultMarker, launchReceipt, launchArgs, rigPath,
     append: text => appendFile(exact, entry(text)),
     verifyInitial: () => verifyToken(exact),
+    async verifyReplacement() {
+      assert.ok(replacementRunner)
+      await verifyToken(replacement)
+      assert.equal(await readFile(replacement, 'utf8'), replacementContent)
+      assert.deepEqual(JSON.parse(await readFile(path.join(state, 'runner-state.json'), 'utf8')), replacementRunner)
+      const identity = await readPiIdentity(packageFile, home, { rigId, logicalId, podId, session }, config.daemonPort)
+      assert.equal(identity.file, replacement)
+      assert.equal(identity.sessionId, 'replacement')
+      assert.equal(identity.launchId, replacementRunner.launchId)
+      assert.equal(identity.databaseDev, String(before.dev))
+      assert.equal(identity.databaseIno, String(before.ino))
+    },
     async replaceRunner() {
-      await writeFile(replacement, record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement))
-      await setRunner(replacement, 'replacement')
+      await writeFile(replacement, replacementContent)
+      replacementRunner = await setRunner(replacement, 'replacement')
     },
     async recordReplacement() {
       await database(db => assert.equal(db.prepare('UPDATE sessions SET resume_token = ? WHERE id = ? AND resume_token = ?').run(replacement, occupant, exact).changes, 1))
@@ -459,6 +476,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     await click('#pi-live-close')
     await until(() => expectStopped([follow, resumed]))
     await orca(['terminal', 'close', '--terminal', terminalId])
+    return { verifyReplacement: fixture.verifyReplacement }
   } finally {
     await desktop.close()
   }
