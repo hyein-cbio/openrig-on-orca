@@ -13,6 +13,59 @@ const plugin = 'local.openrig-for-orca'
 const guestSelector = '[data-plugin-panel-surface] webview[title="OpenRig for Orca"]'
 const probeName = 'test.pi-live.reconnect-probe'
 const setupGateMs = 15000
+const isAbortError = (error, signal) => Boolean(signal?.aborted && (
+  error === signal.reason || error?.cause === signal.reason || error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+))
+
+export async function runReconnectGate(steps, {
+  timeoutMs = setupGateMs,
+  intervalMs = 200,
+  expiredMessage = 'Reconnect setup deadline expired before verification and release',
+  now = Date.now,
+  wait = delay,
+  createSignal = ms => AbortSignal.timeout(ms)
+} = {}) {
+  const deadline = now() + timeoutMs
+  const remaining = () => {
+    const ms = deadline - now()
+    assert.ok(ms > 0, expiredMessage)
+    return ms
+  }
+  const signal = createSignal(remaining())
+  const untilGate = async verify => {
+    let last
+    for (;;) {
+      if (signal.aborted || now() >= deadline) throw last ?? signal.reason ?? new Error(expiredMessage)
+      try { await verify() } catch (error) {
+        if (isAbortError(error, signal)) throw last ?? error
+        last = error
+        if (signal.aborted) throw last
+        const waitMs = deadline - now()
+        if (waitMs <= 0) throw last
+        try { await wait(Math.min(intervalMs, waitMs), undefined, { signal }) } catch (waitError) {
+          throw last ?? waitError
+        }
+        continue
+      }
+      if (signal.aborted || now() >= deadline) throw signal.reason ?? new Error(expiredMessage)
+      return
+    }
+  }
+  let currentStep = 'initializing reconnect setup gate'
+  const step = async (label, task) => {
+    currentStep = label
+    return await task()
+  }
+  try {
+    return await steps({ deadline, signal, remaining, untilGate, step })
+  } catch (error) {
+    if (signal.aborted || now() >= deadline) {
+      const detail = error instanceof Error && error.message === expiredMessage ? '' : `: ${String(error)}`
+      throw new Error(`${expiredMessage} while ${currentStep}${detail}`, { cause: error })
+    }
+    throw error
+  }
+}
 
 export async function instrumentReconnectWorker(stage) {
   // Wrap only the disposable stage, using the public worker API rather than webview IPC.
@@ -292,7 +345,8 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
   const calls = async signal => (await probe('snapshot', { signal })).calls
   const expectStopped = async (ids, signal) => {
     const { calls, stopReplies } = await probe('snapshot', { signal })
-    assert.deepEqual(calls.filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids)
+    assert.deepEqual(calls.filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids,
+      'Expected pi-live.stop for each Live Pi lease')
     assert.deepEqual(stopReplies, ids.map(id => ({ id, stopped: true })),
       'The worker must acknowledge releasing each original Live Pi lease')
   }
@@ -330,48 +384,25 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
 
     // Share one deadline with the parked worker, including dispatch, hide and stop verification.
     await click('#startup-risk')
-    const deadline = Date.now() + setupGateMs
-    const expired = 'Reconnect setup deadline expired before verification and release'
-    const remaining = () => {
-      const ms = deadline - Date.now()
-      assert.ok(ms > 0, expired)
-      return ms
-    }
-    const signal = AbortSignal.timeout(remaining())
-    const untilGate = async verify => {
-      for (;;) {
-        signal.throwIfAborted()
-        remaining()
-        try { await verify() } catch (error) {
-          signal.throwIfAborted()
-          if (Date.now() >= deadline) throw error
-          await delay(Math.min(200, remaining()), undefined, { signal })
-          continue
-        }
-        signal.throwIfAborted()
-        remaining()
-        return
-      }
-    }
-    try {
-      await probe('arm', { deadline, signal })
+    await runReconnectGate(async ({ deadline, signal, remaining, untilGate, step }) => {
+      await step('arming reconnect setup gate', () => probe('arm', { deadline, signal }))
       remaining()
-      await click('#confirm-operation', signal)
-      await untilGate(async () => assert.equal((await calls(signal)).filter(call => call.name === 'setup.execute').length, 1))
-      await host('guest.style.display = "none"; return true', signal)
-      await untilGate(async () => {
-        assert.equal(await host('return guest.style.display', signal), 'none')
+      await step('confirming seat launch', () => click('#confirm-operation', signal))
+      await step('waiting for setup.execute dispatch', () => untilGate(async () =>
+        assert.equal((await calls(signal)).filter(call => call.name === 'setup.execute').length, 1, 'Expected one setup.execute call')))
+      await step('hiding the OpenRig panel guest', () => host('guest.style.display = "none"; return true', signal))
+      await step('waiting for hidden Live Pi pause and follow release', () => untilGate(async () => {
+        assert.equal(await host('return guest.style.display', signal), 'none', 'Expected the OpenRig panel guest to stay hidden')
         const live = await snapshot(signal)
-        assert.equal(live.paused, true)
-        assert.deepEqual(live.rows, [])
+        assert.equal(live.paused, true, 'Expected Live Pi to pause while hidden')
+        assert.deepEqual(live.rows, [], 'Expected Live Pi rows to clear while hidden')
         await expectStopped([follow], signal)
+      }))
+      await step('releasing reconnect setup gate', async () => {
+        remaining()
+        assert.deepEqual(await probe('release', { signal }), { released: true }, 'The worker must accept release before waiting for a result receipt')
       })
-      remaining()
-      assert.deepEqual(await probe('release', { signal }), { released: true }, 'The worker must accept release before waiting for a result receipt')
-    } catch (error) {
-      if (signal.aborted || Date.now() >= deadline) throw new Error(expired, { cause: error })
-      throw error
-    }
+    })
     const terminalId = await until(async () => {
       const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
       assert.match(receipt, /Visibility: shown/)

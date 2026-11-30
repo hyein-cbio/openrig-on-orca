@@ -13,7 +13,7 @@ import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInv
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
-import { cleanCiEnvironment, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
+import { cleanCiEnvironment, formatSandboxError, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
@@ -579,7 +579,7 @@ sandbox: try {
   if (keep) console.log('Keeping this disposable daemon and plugin loaded for manual inspection.')
   report.exitCode = 0
 } catch (error) {
-  report.error = `${browserStep ? `${browserStep}: ` : ''}${String(error)}`
+  report.error = `${browserStep ? `${browserStep}: ` : ''}${formatSandboxError(error)}`
   if (previewPage) try {
     const inspected = await orca(['eval', '--page', previewPage, '--expression', 'JSON.stringify({hidden:document.getElementById("seat-report-tooltip")?.hidden,hasPre:!!document.querySelector("#seat-report-tooltip pre"),labels:[...document.querySelectorAll("#seat-report-tooltip strong,#seat-report-tooltip p")].map(e=>e.textContent),nodeCount:document.querySelectorAll("#diagram g.node[role=button]").length})'])
     report.tooltipDiagnostic = JSON.parse(inspected.result.result)

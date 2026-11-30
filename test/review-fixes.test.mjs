@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
 import { cleanupRunnerDownload, junitForSteps, recordRunnerFailure } from '../ci/run-ci.mjs'
+import { formatSandboxError } from '../scripts/ci-support.mjs'
+import { runReconnectGate } from '../scripts/pi-live-reconnect.mjs'
 import { configFrom, environment } from '../src/runtime.mjs'
 import { persistTerminalReceipt } from '../src/terminal-receipt.mjs'
 
@@ -66,4 +68,126 @@ test('download cleanup failures keep a nonzero exit and a failed testcase', asyn
   await cleanupRunnerDownload('/owned-fixture', summary, async () => { throw new Error('cannot remove') })
   assert.equal(summary.exitCode, 1)
   assert.match(junitForSteps(summary.steps), /failures="1"/)
+})
+
+test('reconnect gate timeout preserves the active step and last failed check across delay and probe aborts', async () => {
+  {
+    let clock = 1000
+    const controller = new AbortController()
+    const error = await runReconnectGate(async ({ untilGate, step }) => {
+      await step('waiting for setup.execute dispatch', () => untilGate(async () => {
+        assert.equal(0, 1, 'Expected one setup.execute call')
+      }))
+    }, {
+      timeoutMs: 500,
+      now: () => clock,
+      createSignal: () => controller.signal,
+      wait: async (ms, _value, { signal }) => {
+        clock += 500
+        controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+        signal.throwIfAborted()
+      }
+    }).catch(err => err)
+    assert.match(formatSandboxError(error), /Reconnect setup deadline expired.*while waiting for setup\.execute dispatch.*Expected one setup\.execute call/)
+    assert.match(error.cause?.message || '', /Expected one setup\.execute call/)
+  }
+
+  {
+    let clock = 1000, attempts = 0
+    const controller = new AbortController()
+    const error = await runReconnectGate(async ({ signal, untilGate, step }) => {
+      await step('waiting for hidden Live Pi pause and follow release', () => untilGate(async () => {
+        attempts++
+        if (attempts === 1) assert.deepEqual([], ['follow-1'], 'Expected pi-live.stop for each Live Pi lease')
+        clock += 500
+        controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+        signal.throwIfAborted()
+      }))
+    }, {
+      timeoutMs: 500,
+      now: () => clock,
+      createSignal: () => controller.signal,
+      wait: async ms => { clock += ms }
+    }).catch(err => err)
+    assert.match(formatSandboxError(error), /while waiting for hidden Live Pi pause and follow release.*Expected pi-live\.stop for each Live Pi lease/)
+    assert.match(error.cause?.message || '', /Expected pi-live\.stop for each Live Pi lease/)
+  }
+
+  {
+    let clock = 1000, attempts = 0
+    const controller = new AbortController()
+    const error = await runReconnectGate(async ({ untilGate, step }) => {
+      await step('waiting for hidden Live Pi pause and follow release', () => untilGate(async () => {
+        attempts++
+        if (attempts === 1) assert.equal('block', 'none', 'Expected the OpenRig panel guest to stay hidden')
+        clock += 500
+        controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+        assert.equal(false, true, 'Expected Live Pi to pause while hidden')
+      }))
+    }, {
+      timeoutMs: 500,
+      now: () => clock,
+      createSignal: () => controller.signal,
+      wait: async ms => { clock += ms }
+    }).catch(err => err)
+    const formatted = formatSandboxError(error)
+    assert.match(formatted, /Expected Live Pi to pause while hidden/)
+    assert.doesNotMatch(formatted, /guest to stay hidden/)
+  }
+
+  {
+    let clock = 1000
+    const controller = new AbortController()
+    const error = await runReconnectGate(async ({ signal, untilGate, step }) => {
+      await step('waiting for setup.execute dispatch', () => untilGate(async () => {
+        clock += 500
+        controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+        signal.throwIfAborted()
+      }))
+    }, {
+      timeoutMs: 500,
+      now: () => clock,
+      createSignal: () => controller.signal
+    }).catch(err => err)
+    assert.match(formatSandboxError(error), /while waiting for setup\.execute dispatch.*TimeoutError/)
+  }
+
+  {
+    let clock = 1000, attempts = 0
+    const controller = new AbortController()
+    const error = await runReconnectGate(async ({ untilGate, step }) => {
+      await step('waiting for hidden Live Pi pause and follow release', () => untilGate(async () => {
+        attempts++
+        if (attempts === 1) assert.equal(false, true, 'Expected Live Pi to pause while hidden')
+        clock += 500
+      }))
+    }, {
+      timeoutMs: 500,
+      now: () => clock,
+      createSignal: () => controller.signal,
+      wait: async ms => { clock += ms }
+    }).catch(err => err)
+    const formatted = formatSandboxError(error)
+    assert.match(formatted, /Reconnect setup deadline expired.*while waiting for hidden Live Pi pause and follow release/)
+    assert.doesNotMatch(formatted, /Expected Live Pi to pause while hidden/)
+  }
+
+  {
+    const error = await runReconnectGate(async ({ step }) => {
+      await step('confirming seat launch', async () => { throw new Error('Cannot click #confirm-operation') })
+    }, { timeoutMs: 5000 }).catch(err => err)
+    assert.equal(error.message, 'Cannot click #confirm-operation')
+    assert.equal(error.cause, undefined)
+  }
+})
+
+test('formatSandboxError preserves error causes without duplicating embedded messages or looping on cycles', () => {
+  const root = new Error('socket closed')
+  const wrapped = new Error('deadline expired', { cause: root })
+  assert.equal(formatSandboxError(wrapped), 'Error: deadline expired | cause: Error: socket closed')
+  const embedded = new Error('deadline expired: Error: socket closed', { cause: root })
+  assert.equal(formatSandboxError(embedded), 'Error: deadline expired: Error: socket closed')
+  const cycleA = new Error('cycle A'), cycleB = new Error('cycle B', { cause: cycleA })
+  cycleA.cause = cycleB
+  assert.equal(formatSandboxError(cycleA), 'Error: cycle A | cause: Error: cycle B')
 })
