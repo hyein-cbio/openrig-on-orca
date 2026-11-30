@@ -235,7 +235,7 @@
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
     "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
     "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
-    "scripts/pi-live-reconnect.mjs": "2170340a754b49b579a7ac24c6223fe43e9ba9647c0302da5a13595c03e19a09",
+    "scripts/pi-live-reconnect.mjs": "7f51a6a6879cb8e2c791e08e55693e68d8527b36559fe95fe92f3c8b583fdf39",
     "test/native-inventory-outage.test.mjs": "a9a50366a0fa176dddec8fee32313a0145742ef62ccc73d9309360733dd2f41b",
     "test/pi-reconnect-report.test.mjs": "0d005ac96886f978d7b1fb9ae2c6932239126946eb6664722e3c5cd330a2087e"
   }
