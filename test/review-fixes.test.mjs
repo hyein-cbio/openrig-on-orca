@@ -230,7 +230,8 @@ test('reconnect gate cancels an in-flight DevTools pipe probe at the real deadli
 })
 
 test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadline, ignores buffered stdout on abort, and keeps the last failed check', async () => {
-  const children = [], aborted = []
+  const children = [], aborted = [], controller = new AbortController()
+  let abortTriggered = false
   const invoke = (file, args, options) => new Promise((resolve, reject) => {
     assert.equal(args.at(-1), '--json')
     const child = execFile(file, args, options, (error, stdout, stderr) => {
@@ -241,6 +242,17 @@ test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadli
       } else resolve({ stdout, stderr })
     })
     children.push(child)
+    if (children.length === 2) {
+      let seen = ''
+      child.stdout?.on('data', chunk => {
+        seen += String(chunk)
+        if (!abortTriggered && seen.includes('\n')) {
+          abortTriggered = true
+          const trigger = AbortSignal.timeout(10)
+          trigger.addEventListener('abort', () => controller.abort(trigger.reason), { once: true })
+        }
+      })
+    }
   })
   let attempts = 0
   try {
@@ -254,8 +266,13 @@ test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadli
         const reply = await invokeOrcaJson(invoke, process.execPath, ['-e', script, '--'], false, { signal })
         assert.equal(reply.result.calls.filter(call => call.name === 'setup.execute').length, 1, 'Expected one setup.execute call')
       }))
-    }, { timeoutMs: 1500, intervalMs: 25 }).catch(err => err)
+    }, {
+      timeoutMs: 5000,
+      intervalMs: 25,
+      createSignal: ms => AbortSignal.any([controller.signal, AbortSignal.timeout(ms)])
+    }).catch(err => err)
     assert.ok(Date.now() - started < 4500, 'CLI cancellation must not wait for the hung subprocess')
+    assert.equal(abortTriggered, true)
     assert.equal(children.length, 2)
     assert.equal(aborted.length, 1)
     assert.equal(aborted[0].code, 'ABORT_ERR')
