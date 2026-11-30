@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile, mkdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, realpath, rename, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,6 +11,46 @@ import { readLivePiPanel } from './pi-live-browser-state.mjs'
 
 const plugin = 'local.openrig-for-orca'
 const guestSelector = '[data-plugin-panel-surface] webview[title="OpenRig for Orca"]'
+const probeName = 'test.pi-live.reconnect-probe'
+
+export async function instrumentReconnectWorker(stage) {
+  // Wrap only the disposable stage, using the public worker API rather than webview IPC.
+  const worker = path.join(stage, 'src', 'worker.ts')
+  await rename(worker, path.join(stage, 'src', 'reconnect-original-worker.ts'))
+  await writeFile(worker, `import { once } from 'node:events'
+import activate from './reconnect-original-worker'
+
+const observed = new Set(['pi-live.start', 'pi-live.read', 'pi-live.stop', 'setup.prepare', 'setup.execute'])
+export default function (orca) {
+  const calls = [], stopReplies = []
+  let observing = false, gate
+  orca.panels.handle(${JSON.stringify(probeName)}, ({ action }) => {
+    if (action === 'begin' && !observing) observing = true
+    else if (action === 'arm' && observing && !gate) gate = new EventTarget()
+    else if (action === 'release' && gate) gate.dispatchEvent(new Event('release'))
+    else if (action !== 'snapshot') throw new Error('Invalid reconnect probe state')
+    return { calls, stopReplies }
+  })
+  activate({ ...orca, panels: { ...orca.panels, handle(name, handler) {
+    if (!observed.has(name)) return orca.panels.handle(name, handler)
+    return orca.panels.handle(name, async (input, context) => {
+      const capture = observing
+      if (capture) {
+        if (calls.length >= 256) throw new Error('Reconnect probe exceeded its call budget')
+        calls.push({ name, input })
+      }
+      if (capture && name === 'setup.execute' && gate) {
+        try { await once(gate, 'release', { signal: AbortSignal.any([context.signal, AbortSignal.timeout(15000)]) }) }
+        finally { gate = undefined }
+      }
+      const output = await handler(input, context)
+      if (capture && name === 'pi-live.stop') stopReplies.push({ id: input.id, stopped: output?.stopped === true })
+      return output
+    })
+  } } })
+}
+`, { flag: 'wx', mode: 0o600 })
+}
 
 export function launchTestDesktop(executable, env) {
   // Chromium reads fd 3 and writes fd 4. Neither pipe is addressable by another local user.
@@ -227,35 +267,19 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     if (!select || select.disabled || ![...select.options].some(o => o.value === ${JSON.stringify(value)})) return false;
     select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true`), true, `Cannot select ${selector}`)
   const enabled = selector => until(async () => assert.equal(await panel(`const control = document.querySelector(${JSON.stringify(selector)}); return Boolean(control && !control.disabled && !control.hidden)`), true, `Waiting for ${selector}`))
-  const calls = () => host('return guest.livePiProbe.calls')
+  const probe = (action = 'snapshot') => request(probeName, { action })
+  const calls = async () => (await probe()).calls
   const expectStopped = async ids => {
-    assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids)
-    assert.deepEqual(await host('return guest.livePiProbe.stopReplies'), ids.map(id => ({ id, stopped: true })),
+    const { calls, stopReplies } = await probe()
+    assert.deepEqual(calls.filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids)
+    assert.deepEqual(stopReplies, ids.map(id => ({ id, stopped: true })),
       'The worker must acknowledge releasing each original Live Pi lease')
   }
   const expectRows = rows => until(async () => assert.deepEqual((await snapshot()).rows, rows))
   const liveButton = '#live-seats [data-live-seat]', reviewButton = '#seat-start-list [data-operation="launch-seat"]'
   try {
     await enabled('#pod-instance-source')
-    // Observe real requests and correlate only stop replies before forwarding them unchanged.
-    await host(`const probe = guest.livePiProbe = { calls: [], stopReplies: [], hideOnExecute: false };
-      const pendingStops = new Map();
-      const send = guest.send.bind(guest);
-      guest.send = (channel, ...args) => {
-        const message = args[0];
-        if (message?.kind === 'res' && pendingStops.has(message.id)) {
-          probe.stopReplies.push({ id: pendingStops.get(message.id), stopped: message.result?.output?.stopped === true });
-          pendingStops.delete(message.id);
-        }
-        return send(channel, ...args);
-      };
-      guest.addEventListener('ipc-message', ({ args }) => {
-        const message = args?.[0], params = message?.params;
-        if (message?.kind !== 'req' || message.method !== 'plugin.request' || typeof params?.name !== 'string') return;
-        if (params.name.startsWith('pi-live.') || params.name.startsWith('setup.')) probe.calls.push(params);
-        if (params.name === 'pi-live.stop') pendingStops.set(message.id, params.input.id);
-        if (params.name === 'setup.execute' && probe.hideOnExecute) guest.style.display = 'none';
-      }); return true`)
+    await probe('begin')
     await select('#pod-instance-source', 'configured')
     await enabled('#go-dashboard'); await click('#go-dashboard')
     await enabled('#dashboard-pod'); await select('#dashboard-pod', pod.key)
@@ -283,8 +307,11 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     assert.deepEqual(review, { action: 'launch-seat', workspaceId: workspace.id, spec: '', podKey: pod.key, instanceKey: scope.instanceKey, seatKey: seat.key })
     check('pi-live-review-keeps-follow', 'The real browser displayed an append during same-seat review with the original follow ID and no stop or execution')
 
-    await host('guest.livePiProbe.hideOnExecute = true; return true')
+    // Hold the real setup handler after dispatch so visibility is lost before any receipt.
+    await probe('arm')
     await click('#startup-risk'); await click('#confirm-operation')
+    await until(async () => assert.equal((await calls()).filter(call => call.name === 'setup.execute').length, 1))
+    await host('guest.style.display = "none"; return true')
     await until(async () => {
       assert.equal(await host('return guest.style.display'), 'none')
       const live = await snapshot()
@@ -292,6 +319,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
       assert.deepEqual(live.rows, [])
       await expectStopped([follow])
     })
+    await probe('release')
     const terminalId = await until(async () => {
       const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
       assert.match(receipt, /Visibility: shown/)

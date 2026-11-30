@@ -17,7 +17,7 @@ import { cleanCiEnvironment, optionValue, processSampleState, sandboxConfig, see
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
-import { launchTestDesktop, checkPiLiveReconnect } from './pi-live-reconnect.mjs'
+import { launchTestDesktop, checkPiLiveReconnect, instrumentReconnectWorker } from './pi-live-reconnect.mjs'
 
 const exec = promisify(execFile)
 const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -128,6 +128,7 @@ sandbox: try {
     assert.match(report.versions.orcaCli, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, 'Could not determine the Orca CLI version')
   }
   await Promise.all([stagePlugin(stage), mkdir(project), mkdir(home), seedFreshOrcaProfile(path.join(root, 'orca'))])
+  if (piLiveReconnect) await instrumentReconnectWorker(stage)
   const install = args.has('--install')
   const rigPath = process.env.OPENRIG_TEST_RIG
   if (!rigPath && !install) throw new Error('Set OPENRIG_TEST_RIG to an existing rig executable, or use --install to test the first-run installer in an Orca terminal')
