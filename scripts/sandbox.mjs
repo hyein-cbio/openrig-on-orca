@@ -45,18 +45,20 @@ let frozenFixture, previewServer, previewPage, observedPodFixture, testDesktop, 
 async function invoke(command, argv, options = {}) {
   return exec(command, argv, { cwd: source, env, timeout: 45000, maxBuffer: 4 * 1024 * 1024, ...options })
 }
-async function orca(argv, allowFailure = false) {
+async function orca(argv, allowFailure = false, { signal } = {}) {
   let output
-  try { output = await invoke(cli, [...argv, '--json']) } catch (error) {
+  try { output = await invoke(cli, [...argv, '--json'], { signal }) } catch (error) {
+    signal?.throwIfAborted() // A cancelled CLI call must not be treated as successful JSON output.
     if (!error.stdout) throw error
     output = { stdout: error.stdout }
   }
+  signal?.throwIfAborted()
   const value = JSON.parse(output.stdout)
   if (!value.ok && !allowFailure) throw new Error(`${value.error?.code}: ${value.error?.message}`)
   return value
 }
-async function request(name, data) {
-  return (await orca(['plugin', 'dev', 'request', stage, name, ...(data === undefined ? [] : ['--data', JSON.stringify(data)])])).result.result
+async function request(name, data, options) {
+  return (await orca(['plugin', 'dev', 'request', stage, name, ...(data === undefined ? [] : ['--data', JSON.stringify(data)])], false, options)).result.result
 }
 async function availablePort() {
   const server = createServer()

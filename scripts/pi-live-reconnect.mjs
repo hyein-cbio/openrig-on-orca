@@ -130,17 +130,23 @@ function devToolsPipe(input, output) {
     } catch (error) { failure = error; close() }
   })
   return {
-    async request(method, params = {}, sessionId) {
+    async request(method, params = {}, { sessionId, signal } = {}) {
+      signal?.throwIfAborted()
       if (failure) throw failure
       const id = ++sequence
-      let timeout
+      let timeout, abort
       try {
         return await new Promise((resolve, reject) => {
+          abort = () => reject(signal.reason)
+          signal?.addEventListener('abort', abort, { once: true })
           calls.set(id, { resolve, reject })
           timeout = setTimeout(() => reject(new Error(`Orca DevTools timed out: ${method}`)), 5000)
           input.write(JSON.stringify({ id, method, params, sessionId }) + '\0')
         })
-      } finally { clearTimeout(timeout); calls.delete(id) }
+      } finally {
+        signal?.removeEventListener('abort', abort)
+        clearTimeout(timeout); calls.delete(id) // Ignore late replies after cancellation.
+      }
     },
     close
   }
@@ -152,8 +158,8 @@ async function connectPanel(cdp) {
   assert.equal(pages.length, 1, 'Expected one Orca desktop renderer target')
   const { sessionId } = await cdp.request('Target.attachToTarget', { targetId: pages[0].targetId, flatten: true })
   return {
-    async evaluate(expression) {
-      const reply = await cdp.request('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
+    async evaluate(expression, signal) {
+      const reply = await cdp.request('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, { sessionId, signal })
       if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Orca renderer evaluation failed')
       return reply.result.value
     },
@@ -273,19 +279,19 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
 
   await orca(['plugin', 'open', plugin, '--panel', 'openrig'])
   const desktop = await until(() => testDesktop.connectPanel())
-  const host = code => desktop.evaluate(`(async () => { const guest = document.querySelector(${JSON.stringify(guestSelector)}); ${code} })()`)
-  const panel = code => host(`return guest?.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)})`)
-  const snapshot = () => panel(`return (${readLivePiPanel})(document)`)
-  const click = async selector => assert.equal(await panel(`const button = document.querySelector(${JSON.stringify(selector)});
-    if (!button || button.disabled || button.hidden) return false; button.click(); return true`), true, `Cannot click ${selector}`)
+  const host = (code, signal) => desktop.evaluate(`(async () => { const guest = document.querySelector(${JSON.stringify(guestSelector)}); ${code} })()`, signal)
+  const panel = (code, signal) => host(`return guest?.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)})`, signal)
+  const snapshot = signal => panel(`return (${readLivePiPanel})(document)`, signal)
+  const click = async (selector, signal) => assert.equal(await panel(`const button = document.querySelector(${JSON.stringify(selector)});
+    if (!button || button.disabled || button.hidden) return false; button.click(); return true`, signal), true, `Cannot click ${selector}`)
   const select = async (selector, value) => assert.equal(await panel(`const select = document.querySelector(${JSON.stringify(selector)});
     if (!select || select.disabled || ![...select.options].some(o => o.value === ${JSON.stringify(value)})) return false;
     select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true`), true, `Cannot select ${selector}`)
   const enabled = selector => until(async () => assert.equal(await panel(`const control = document.querySelector(${JSON.stringify(selector)}); return Boolean(control && !control.disabled && !control.hidden)`), true, `Waiting for ${selector}`))
-  const probe = (action = 'snapshot', deadline) => request(probeName, { action, deadline })
-  const calls = async () => (await probe()).calls
-  const expectStopped = async ids => {
-    const { calls, stopReplies } = await probe()
+  const probe = (action = 'snapshot', { deadline, signal } = {}) => request(probeName, { action, deadline }, { signal })
+  const calls = async signal => (await probe('snapshot', { signal })).calls
+  const expectStopped = async (ids, signal) => {
+    const { calls, stopReplies } = await probe('snapshot', { signal })
     assert.deepEqual(calls.filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids)
     assert.deepEqual(stopReplies, ids.map(id => ({ id, stopped: true })),
       'The worker must acknowledge releasing each original Live Pi lease')
@@ -325,29 +331,47 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     // Share one deadline with the parked worker, including dispatch, hide and stop verification.
     await click('#startup-risk')
     const deadline = Date.now() + setupGateMs
+    const expired = 'Reconnect setup deadline expired before verification and release'
     const remaining = () => {
       const ms = deadline - Date.now()
-      assert.ok(ms > 0, 'Reconnect setup deadline expired before verification and release')
+      assert.ok(ms > 0, expired)
       return ms
     }
+    const signal = AbortSignal.timeout(remaining())
     const untilGate = async verify => {
-      await until(async () => { await verify(); remaining() }, remaining())
-      remaining() // A probe or CDP call can finish after the polling deadline.
+      for (;;) {
+        signal.throwIfAborted()
+        remaining()
+        try { await verify() } catch (error) {
+          signal.throwIfAborted()
+          if (Date.now() >= deadline) throw error
+          await delay(Math.min(200, remaining()), undefined, { signal })
+          continue
+        }
+        signal.throwIfAborted()
+        remaining()
+        return
+      }
     }
-    await probe('arm', deadline)
-    remaining()
-    await click('#confirm-operation')
-    await untilGate(async () => assert.equal((await calls()).filter(call => call.name === 'setup.execute').length, 1))
-    await host('guest.style.display = "none"; return true')
-    await untilGate(async () => {
-      assert.equal(await host('return guest.style.display'), 'none')
-      const live = await snapshot()
-      assert.equal(live.paused, true)
-      assert.deepEqual(live.rows, [])
-      await expectStopped([follow])
-    })
-    remaining()
-    assert.deepEqual(await probe('release'), { released: true }, 'The worker must accept release before waiting for a result receipt')
+    try {
+      await probe('arm', { deadline, signal })
+      remaining()
+      await click('#confirm-operation', signal)
+      await untilGate(async () => assert.equal((await calls(signal)).filter(call => call.name === 'setup.execute').length, 1))
+      await host('guest.style.display = "none"; return true', signal)
+      await untilGate(async () => {
+        assert.equal(await host('return guest.style.display', signal), 'none')
+        const live = await snapshot(signal)
+        assert.equal(live.paused, true)
+        assert.deepEqual(live.rows, [])
+        await expectStopped([follow], signal)
+      })
+      remaining()
+      assert.deepEqual(await probe('release', { signal }), { released: true }, 'The worker must accept release before waiting for a result receipt')
+    } catch (error) {
+      if (signal.aborted || Date.now() >= deadline) throw new Error(expired, { cause: error })
+      throw error
+    }
     const terminalId = await until(async () => {
       const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
       assert.match(receipt, /Visibility: shown/)
