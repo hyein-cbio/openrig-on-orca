@@ -1,11 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { cleanupRunnerDownload, junitForSteps, recordRunnerFailure } from '../ci/run-ci.mjs'
-import { formatSandboxError } from '../scripts/ci-support.mjs'
-import { runReconnectGate } from '../scripts/pi-live-reconnect.mjs'
+import { formatSandboxError, invokeOrcaJson } from '../scripts/ci-support.mjs'
+import { devToolsPipe, runReconnectGate } from '../scripts/pi-live-reconnect.mjs'
 import { configFrom, environment } from '../src/runtime.mjs'
 import { persistTerminalReceipt } from '../src/terminal-receipt.mjs'
 
@@ -190,4 +193,70 @@ test('formatSandboxError preserves error causes without duplicating embedded mes
   const cycleA = new Error('cycle A'), cycleB = new Error('cycle B', { cause: cycleA })
   cycleA.cause = cycleB
   assert.equal(formatSandboxError(cycleA), 'Error: cycle A | cause: Error: cycle B')
+})
+
+test('reconnect gate cancels an in-flight DevTools pipe probe at the real deadline, discards late replies, and keeps the last failed check', async () => {
+  const input = new PassThrough(), output = new PassThrough()
+  const cdp = devToolsPipe(input, output)
+  const requests = []
+  let buffer = ''
+  input.setEncoding('utf8').on('data', chunk => {
+    buffer += chunk
+    let delimiter
+    while ((delimiter = buffer.indexOf('\0')) !== -1) {
+      const message = JSON.parse(buffer.slice(0, delimiter))
+      buffer = buffer.slice(delimiter + 1)
+      requests.push(message)
+      if (message.id === 1) output.write(JSON.stringify({ id: 1, result: { result: { value: { paused: false, rows: ['row'] } } } }) + '\0')
+      else if (message.id === 3) output.write(JSON.stringify({ id: 3, result: { ok: true } }) + '\0')
+    }
+  })
+  try {
+    const started = Date.now()
+    const error = await runReconnectGate(async ({ signal, untilGate, step }) => {
+      await step('waiting for hidden Live Pi pause and follow release', () => untilGate(async () => {
+        const reply = await cdp.request('Runtime.evaluate', { expression: 'snapshot()' }, { sessionId: 'sess-1', signal })
+        assert.equal(reply.result.value.paused, true, 'Expected Live Pi to pause while hidden')
+      }))
+    }, { timeoutMs: 250, intervalMs: 20 }).catch(err => err)
+    assert.ok(Date.now() - started < 2000, 'DevTools cancellation must not wait for the 5000ms transport timeout')
+    assert.deepEqual(requests.map(request => request.id), [1, 2])
+    assert.match(formatSandboxError(error), /Reconnect setup deadline expired.*while waiting for hidden Live Pi pause and follow release.*Expected Live Pi to pause while hidden/)
+    output.write(JSON.stringify({ id: 2, result: { late: true } }) + '\0')
+    assert.deepEqual(await cdp.request('Target.getTargets'), { ok: true })
+  } finally {
+    cdp.close()
+  }
+})
+
+test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadline, ignores buffered stdout on abort, and keeps the last failed check', async () => {
+  const children = []
+  const invoke = (file, args, options) => new Promise((resolve, reject) => {
+    const child = execFile(file, args, options, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stdout, stderr }))
+      else resolve({ stdout, stderr })
+    })
+    children.push(child)
+  })
+  let attempts = 0
+  try {
+    const started = Date.now()
+    const error = await runReconnectGate(async ({ signal, untilGate, step }) => {
+      await step('waiting for setup.execute dispatch', () => untilGate(async () => {
+        attempts++
+        const script = attempts === 1
+          ? 'console.log(JSON.stringify({ ok: true, result: { calls: [] } }))'
+          : 'console.log(JSON.stringify({ ok: true, result: { calls: [{ name: "setup.execute" }] } })); setTimeout(() => {}, 15000)'
+        const reply = await invokeOrcaJson(invoke, process.execPath, ['-e', script, '--'], false, { signal })
+        assert.equal(reply.result.calls.filter(call => call.name === 'setup.execute').length, 1, 'Expected one setup.execute call')
+      }))
+    }, { timeoutMs: 1200, intervalMs: 25 }).catch(err => err)
+    assert.ok(Date.now() - started < 4500, 'CLI cancellation must not wait for the hung subprocess')
+    assert.equal(children.length, 2)
+    if (children[1].exitCode === null && children[1].signalCode === null) await once(children[1], 'exit', { signal: AbortSignal.timeout(3000) })
+    assert.ok(children[1].exitCode !== null || children[1].signalCode !== null)
+    assert.match(formatSandboxError(error), /Reconnect setup deadline expired.*while waiting for setup\.execute dispatch.*Expected one setup\.execute call/)
+  } finally {
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }
 })

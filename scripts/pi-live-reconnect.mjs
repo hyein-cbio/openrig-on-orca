@@ -154,7 +154,7 @@ export function launchTestDesktop(executable, env) {
   }
 }
 
-function devToolsPipe(input, output) {
+export function devToolsPipe(input, output) {
   let sequence = 0, pending = '', failure
   const calls = new Map()
   const close = () => {

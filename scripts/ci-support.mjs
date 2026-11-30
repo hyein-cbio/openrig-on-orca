@@ -51,6 +51,19 @@ export function optionValue(argv, name) {
   return argv[index + 1]
 }
 
+export async function invokeOrcaJson(invoke, cli, argv, allowFailure = false, { signal } = {}) {
+  let output
+  try { output = await invoke(cli, [...argv, '--json'], { signal }) } catch (error) {
+    signal?.throwIfAborted() // A cancelled CLI call must not be treated as successful JSON output.
+    if (!error.stdout) throw error
+    output = { stdout: error.stdout }
+  }
+  signal?.throwIfAborted()
+  const value = JSON.parse(output.stdout)
+  if (!value.ok && !allowFailure) throw new Error(`${value.error?.code}: ${value.error?.message}`)
+  return value
+}
+
 export function formatSandboxError(error) {
   const parts = []
   for (let current = error, seen = new Set(); current !== undefined && current !== null && !seen.has(current) && parts.length < 4; current = current?.cause) {

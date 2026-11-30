@@ -13,7 +13,7 @@ import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInv
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
-import { cleanCiEnvironment, formatSandboxError, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
+import { cleanCiEnvironment, formatSandboxError, invokeOrcaJson, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
@@ -45,17 +45,8 @@ let frozenFixture, previewServer, previewPage, observedPodFixture, testDesktop, 
 async function invoke(command, argv, options = {}) {
   return exec(command, argv, { cwd: source, env, timeout: 45000, maxBuffer: 4 * 1024 * 1024, ...options })
 }
-async function orca(argv, allowFailure = false, { signal } = {}) {
-  let output
-  try { output = await invoke(cli, [...argv, '--json'], { signal }) } catch (error) {
-    signal?.throwIfAborted() // A cancelled CLI call must not be treated as successful JSON output.
-    if (!error.stdout) throw error
-    output = { stdout: error.stdout }
-  }
-  signal?.throwIfAborted()
-  const value = JSON.parse(output.stdout)
-  if (!value.ok && !allowFailure) throw new Error(`${value.error?.code}: ${value.error?.message}`)
-  return value
+async function orca(argv, allowFailure = false, options) {
+  return invokeOrcaJson(invoke, cli, argv, allowFailure, options)
 }
 async function request(name, data, options) {
   return (await orca(['plugin', 'dev', 'request', stage, name, ...(data === undefined ? [] : ['--data', JSON.stringify(data)])], false, options)).result.result

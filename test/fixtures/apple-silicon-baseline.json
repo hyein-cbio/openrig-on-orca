@@ -47,9 +47,9 @@
     "package-lock.json": "4a080c56fd939ec9d749e9380106fcebb93bea2eb182ef4fd5bfcc1a22561631",
     "package.json": "dffbee3d74507fb1c2175cfdbd3d3b8013f754baf13595dd19925645321eb939",
     "scripts/build-visualizer.mjs": "7330fab5ce16d904f3e2e214d4c857b6aa3853ee4b4f9b778e948917764b7d02",
-    "scripts/ci-support.mjs": "ab6c05e2d6a75cb056ad5ad5f7f0532906de5f00191e470e53f3e4f44225fb52",
+    "scripts/ci-support.mjs": "b2662d70bf42d128b0e68e7ef308f7b05c79a7d82672927a3e65fa3549ecbe3a",
     "scripts/preview-topology.mjs": "649d024123a963b2e27b984b7e48c174fff3bdfb471fae358e52ff13105135df",
-    "scripts/sandbox.mjs": "5f7ed933030eb68b9523745e19df8fff21ba709365dde019fde5034bba01474a",
+    "scripts/sandbox.mjs": "2319c13937ab50c960eb4a642a2c5b0c9061fddac4638b99ebeaf17edf82e8d5",
     "scripts/scan-secrets.mjs": "337456268ab5249ea4682aaabd05718676609a89962ecca38bfc6747950e8a6d",
     "scripts/stage.mjs": "6f82e7a732f89aabd4d227c86d3afe6bb9a92df3cd4bce5a5b6f81a7ff11721c",
     "scripts/visualizer-inputs.mjs": "bbbad94634733c60a3002972848928bd77b087a6f2aeacaa6a0741130d7f514a",
@@ -221,7 +221,7 @@
     "test/pods.test.mjs": "14dac0f92fd5b7a9ed5359646ba0e4ce0d382d1cc416e96df998307178feb4dc",
     "test/refresh-clock.mjs": "f5ec7700458322c89ad56c40c7c45e9c0b499eae94786b41edbab9a7dd76c5e8",
     "test/refresh-loop.test.mjs": "e30752a6857d5d8c21889c61b2eb6e49514acf79b09a67f7cb83878c0da3ba62",
-    "test/review-fixes.test.mjs": "4969b7553406ccaf5e76edb23b8ae5931b7d8fe8a1e7a660bf4c6cd56afccc57",
+    "test/review-fixes.test.mjs": "32530614742d06c83695649009ee5f8d95e5c30db8b6fd0a4948c4d21326e84b",
     "test/runtime.test.mjs": "ed81c9463155595783922b907ef13cfb4bfa32c9c4555063ff1710f207044b5e",
     "test/seat-instructions.test.mjs": "615b9662583c20e56d97d64c844a0dc3317b514501b4123649d013916d165fee",
     "test/seat-reports.test.mjs": "297ab630084001ee70daddf70dff0a0cff81e35408b230160aa00b225db7f001",
@@ -235,6 +235,6 @@
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
     "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
     "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
-    "scripts/pi-live-reconnect.mjs": "1ffed6161865777334fdd7d7758e8772718af184c926702491626b0a09eb5200"
+    "scripts/pi-live-reconnect.mjs": "da30cfa282c7b14b3b024d4966beaa9a280e9c53651ba23dd27cfca98c025a61"
   }
 }
