@@ -51,6 +51,30 @@ export function optionValue(argv, name) {
   return argv[index + 1]
 }
 
+export async function invokeOrcaJson(invoke, cli, argv, allowFailure = false, { signal } = {}) {
+  let output
+  try { output = await invoke(cli, [...argv, '--json'], { signal }) } catch (error) {
+    signal?.throwIfAborted() // A cancelled CLI call must not be treated as successful JSON output.
+    if (!error.stdout) throw error
+    output = { stdout: error.stdout }
+  }
+  signal?.throwIfAborted()
+  const value = JSON.parse(output.stdout)
+  if (!value.ok && !allowFailure) throw new Error(`${value.error?.code}: ${value.error?.message}`)
+  return value
+}
+
+export function formatSandboxError(error) {
+  const parts = []
+  for (let current = error, seen = new Set(); current !== undefined && current !== null && !seen.has(current) && parts.length < 4; current = current?.cause) {
+    seen.add(current)
+    const text = String(current)
+    const message = current instanceof Error && current.message ? current.message : text
+    if (!parts.some(part => part.includes(message))) parts.push(text)
+  }
+  return parts.join(' | cause: ') || String(error)
+}
+
 export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agents', 'existing-daemon-start', 'tui-console', 'example-opened', 'two-seats', 'pod-inventory', 'native-relationships', 'seat-attached', 'detach-preserves-seat', 'example-stopped', 'templates-validated', 'frozen-launch-review', 'frozen-terminal-launch', 'unified-panel', 'topology-layout', 'topology-drilldown', 'report-tooltip', 'user-report-cards', 'user-report-controls', 'tui-controls', 'instance-controls', 'seat-start-controls', 'messages-controls', 'pi-html-controls', 'refresh-render-stability', 'refresh-visibility', 'cleanup-complete']
 export function assertLiveReport(report, { install = false } = {}) {
   if (report.exitCode !== 0 || report.error) throw new Error('Live suite did not succeed')

@@ -31,18 +31,18 @@
     "src/pi-live-controller.ts": "00d7f5735c4fda56c2c3b4385fde2f11320643b731494f70f875f4f12ca3c426",
     "src/pi-live-view.ts": "d36fb6193a3dd50f3b9ed9bc6006a247b543725f6f8d17f720e657fc46a2cd8c",
     "src/pi-live.css": "5c29ad64b681a0826e07eebf49d0ffa094534a945a5a48e380ac067e539ace88",
-    "src/plugin-client.mjs": "036ca5670e1682b2adb9d4ca24551a0eb7da0de26f623499ed4ae1151d3ff369",
+    "src/plugin-client.mjs": "70db8c8fd1012cc9a79b259c7f1a1df3f4618ef8d2d1a30d340800deba298278",
     "src/plugin-state.mjs": "fda601f069f7b9b2cfd8928a68f311eac017b9d8285f5ed03db90052ee67abfe",
-    "src/plugin.css": "4a2f1d578459660280b90b1eb4652999bd59feecf58b744cb4f93880c736a972",
-    "src/plugin.html": "a020e4d55e707eb3677f5ef0cd06ea55093cea066467fbbfeb7bde542d81ce66",
+    "src/plugin.css": "925773dd464d26502704c8e1b5b8c481bfafa173016d7171da564ff06f0b9cb9",
+    "src/plugin.html": "0a152989cab7e734315cde3b5f2da802c18088bf59eb8b9d59a650ff41290bbc",
     "src/pods.mjs": "0edc45a435123c4b9f75fe5aad682d6cdcb6772e9b5b317d833847f20c24f0c4",
     "src/refresh-loop.mjs": "cd7466eb5154e3f995bf84fcb8d98071440bef0fb76dc6bffa47041740c18bc7",
     "src/report-preview.mjs": "e477a0598d0e2f7c3b8063edf5b831ab5501f7d0bd8f75978aa44e74700d5604",
     "src/seat-instructions.mjs": "02a2ffe828246f42bc08614f99f867ff48a42d21cbb9251577b66cbab889b31e",
     "src/seat-tasks.mjs": "6e77f46f44ad19b31d6afddd42bad2ea386ead67d860c40527b94cce90781512",
-    "src/topology-client.mjs": "54dce8fa4c9732e6195d183443a7f07b8fd5f067c3b9317e2a5f86beaa3cbfa7",
-    "src/topology-view.mjs": "b59c35fb4099e07df4eeec0cd64293cc28930ec86dd437c80d8e0eb0f638294c",
-    "src/topology.css": "ff1452f84056a92b9fe20d657252eb1ff7654a2753966ba6a43bf0099e4f2a2f",
+    "src/topology-client.mjs": "661f8098fea89f4e6c539b94f05eccefb8f47320f987598d1c0010fbc6dfcb7e",
+    "src/topology-view.mjs": "ec3ee814fd047308b171ed882b9bb25cdeeb5be281e1f9ef794f21b6ed1e10dc",
+    "src/topology.css": "def7b65e9c48503446610ecde940fdb0befb3a06c4fd8c69bdfe0ad8908a3a8b",
     "src/topology.html": "a85446b14a3c61bbf197ac90f1e1c763950398ab8bfc87175a633391dff31055",
     "src/topology.mjs": "7ae3e8b782d2e52566b16ebd81d6b395586375f2524e7a0d7a38bb396c1ac788",
     "src/user-report-projection.mjs": "8f8e96a6375a459ea7f19dbbbd4a5a8dc1761e94417561f658475d31aed821ed",
@@ -62,15 +62,15 @@
     {
       "path": "app.mjs",
       "bytes": 233,
-      "sha256": "5d8f0a93b54b9ef5256efd49f3350dc0005830d75a7366c42e26cc031554d7f3"
+      "sha256": "198ae1144a18555690202c46e88761312153bfc39a7c13659dc1cf61d5702a90"
     },
     {
-      "path": "chunk-LCMTUSIY.mjs",
-      "bytes": 52912,
-      "sha256": "59c846dfe6fa56664f14ea2b540ff5f3d7ad887c6ea86193c7c04d3335d55807"
+      "path": "chunk-2CA7QXTE.mjs",
+      "bytes": 53333,
+      "sha256": "f278857439934dbfbf85b54b9854e719376d8035bd562045d480d4d2727e28b4"
     },
     {
-      "path": "chunk-LCMTUSIY.mjs.LEGAL.txt",
+      "path": "chunk-2CA7QXTE.mjs.LEGAL.txt",
       "bytes": 1607,
       "sha256": "040606585d34f128f73d049cd4fbff32482a1c6f9171e2e88727da46529e487a"
     },
@@ -1241,8 +1241,8 @@
     },
     {
       "path": "plugin.html",
-      "bytes": 20679,
-      "sha256": "fbd2fc42ac48789f06225da156d40ece2f4be30bb0dd985fe30503f2108ada23"
+      "bytes": 20695,
+      "sha256": "c9e4f040d6b56b79a516f7093b8cc667ed3875ccadd51a2cc2550eca1b5ff315"
     },
     {
       "path": "topology.mjs",
@@ -1251,8 +1251,8 @@
     },
     {
       "path": "workspace.mjs",
-      "bytes": 110552,
-      "sha256": "c4bdebb93397adc23df484b7c0f3e38c39ea61560796259a79f48f713b24d91d"
+      "bytes": 111019,
+      "sha256": "acfc12eb7d0527f6452d8ab2d58a3d1c774f3d6f75f04c5aea6cd01221a11a05"
     }
   ]
 }

@@ -18,6 +18,21 @@ function element(tag, value, className) {
   if (className) node.className = className
   return node
 }
+function toolEntry(label, className, ...values) {
+  const entry = element('div', undefined, className)
+  entry.append(element('dt', label), ...values)
+  return entry
+}
+function availability(ready, fallback, detail = '') {
+  const value = element('dd', ready ? '' : detail ? `${fallback}: ${detail}` : fallback)
+  if (ready) {
+    const mark = element('span', '✓')
+    mark.setAttribute('aria-hidden', 'true')
+    value.replaceChildren(mark, element('span', 'Available', 'sr-only'))
+    value.title = 'Available'
+  }
+  return value
+}
 function list(id, values) { $(id).replaceChildren(...values.map(value => element('li', String(value)))) }
 function inputValue(id, value) { if ($(id).value !== String(value ?? '')) $(id).value = value ?? '' }
 function choices(id, items, value, placeholder) {
@@ -116,6 +131,8 @@ $('messages-connect').addEventListener('click', session.connectInventory)
 $('reporting-seat').addEventListener('change', event => session.selectReportingSeat(event.target.value))
 $('user-report-sources').addEventListener('input', event => session.editRequestSources(event.target.value))
 $('load-user-reports').addEventListener('click', session.loadUserReports)
+// Keep the map ahead of the optional YAML editor in the embedded Dashboard.
+$('topology-stage').after($('yaml-tools'))
 $('restore-pod-diagram').addEventListener('click', () => { $('yaml-tools').open = false; session.setDiagramSource('inventory') })
 $('refresh-examples').addEventListener('click', session.refreshSeats)
 $('confirm-operation').addEventListener('click', session.confirm)
@@ -338,8 +355,12 @@ function render(state) {
   renderObservationStatus(state)
   show('user-report-panel', Boolean(session.selectedPod()))
   text('environment-stage', snapshot ? snapshot.stage.replaceAll('-', ' ') : hosted && waiting ? 'Checking environment…' : 'Environment not checked')
-  const tools = snapshot ? [['Node', snapshot.tools.node || 'Compatible runtime needed'], ['OpenRig', snapshot.rigVersion || 'Not installed'], ['tmux', snapshot.tmuxVersion || 'Required — unavailable'], ['SQLite', `${snapshot.sqlite.status}: ${snapshot.sqlite.detail}`]] : []
-  $('environment-tools').replaceChildren(...tools.flatMap(([name, value]) => [element('dt', name), element('dd', value)]))
+  $('environment-tools').replaceChildren(...(snapshot ? [
+    toolEntry('Node', 'tool-path', element('dd', snapshot.tools.node || 'Compatible runtime needed')),
+    toolEntry('OpenRig', 'tool-path', element('dd', snapshot.tools.rig ? `${snapshot.rigVersion || 'Version unverified'} · ${snapshot.tools.rig}` : 'Not found')),
+    toolEntry('tmux', 'tool-check', availability(snapshot.tmuxVersion != null, 'Unavailable')),
+    toolEntry('SQLite', 'tool-check', availability(snapshot.sqlite.status === 'ready', snapshot.sqlite.status === 'unverified' ? 'Unverified' : 'Unavailable', snapshot.sqlite.detail))
+  ] : []))
   $('scan-environment').disabled = !hosted || waiting || dirty || Boolean(state.plan)
   for (const [key] of CONFIG_FIELDS) { inputValue(`config-${key}`, state.draft?.[key]); $(`config-${key}`).disabled = !state.draft || waiting }
   inputValue('plugin-provider', state.draft?.provider || 'none'); $('plugin-provider').disabled = !state.draft || waiting

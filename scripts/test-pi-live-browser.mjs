@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { startTopologyPreview } from './preview-topology.mjs'
+import { readLivePiPanel } from './pi-live-browser-state.mjs'
 import { podsFromSeats } from '../src/pods.mjs'
 import { configFrom } from '../src/runtime.mjs'
 
@@ -176,7 +177,7 @@ try {
   assert.equal(await confirmStart(), true)
   assert.deepEqual(await inFrame("return p.calls.filter(c=>c.name==='setup.execute').at(-1).input"), { planId: `${plan.id}-navigate`, workspaceId: workspace.id, acceptStartupRisk: true })
   await until(() => stopsMatch(4))
-  const resumeVisible = "!d.getElementById('pi-live').hidden && !d.getElementById('pi-live-resume').hidden && d.getElementById('pi-live-status').textContent.startsWith('Paused while hidden')"
+  const resumeVisible = `(${readLivePiPanel})(d).paused`
   assert.equal(await inFrame(`return f.style.display==='none' && (${resumeVisible}) && d.getElementById('pi-live-resume').disabled`), true)
   const readsBeforeReturn = await inFrame("return p.calls.filter(c=>c.name==='pi-live.read').length")
   await inFrame("p.finishExecute();return true")

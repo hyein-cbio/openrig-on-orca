@@ -9,14 +9,15 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { configFrom, environment, OPENRIG_VERSION, rigInvocation } from '../src/runtime.mjs'
+import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInvocation } from '../src/runtime.mjs'
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
-import { optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
+import { cleanCiEnvironment, formatSandboxError, invokeOrcaJson, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
+import { launchTestDesktop, checkPiLiveReconnect, instrumentReconnectWorker } from './pi-live-reconnect.mjs'
 
 const exec = promisify(execFile)
 const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -27,9 +28,10 @@ const home = path.join(root, 'home')
 const cli = process.env.ORCA_CLI_COMMAND || (process.env.ORCA_DEV_REPO_ROOT ? 'orca-dev' : process.platform === 'linux' && !process.env.ORCA_WORKSPACE_ID ? 'orca-ide' : 'orca')
 const args = new Set(process.argv.slice(2))
 const keep = args.has('--keep')
+const piLiveReconnect = args.has('--pi-live-reconnect')
 const output = optionValue(process.argv.slice(2), '--output')
 const artifactDirectory = output ? path.resolve(output) : root
-const env = { ...process.env, ORCA_USER_DATA_PATH: path.join(root, 'orca'), ORCA_BACKGROUND_LAUNCH: '1' }
+const env = { ...(piLiveReconnect ? cleanCiEnvironment(process.env) : process.env), ORCA_USER_DATA_PATH: path.join(root, 'orca'), ORCA_BACKGROUND_LAUNCH: '1' }
 for (const key of Object.keys(env)) {
   if (key.startsWith('ORCA_RUNTIME_SOURCE_') || ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_WORKSPACE_ID', 'ORCA_WORKTREE_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'ORCA_TAB_ID'].includes(key)) delete env[key]
 }
@@ -38,23 +40,16 @@ const check = (id, detail) => report.checks.push({ id, detail })
 let fixtureStarted = false, daemonStarted = false, daemonStartPending = false, loaded = false, runtimePid, terminalId, rig, rigEnv
 let ownedWorkspacePaths = [project]
 let rigName
-let frozenFixture, previewServer, previewPage, observedPodFixture, browserStep = ''
+let frozenFixture, previewServer, previewPage, observedPodFixture, testDesktop, browserStep = ''
 
 async function invoke(command, argv, options = {}) {
   return exec(command, argv, { cwd: source, env, timeout: 45000, maxBuffer: 4 * 1024 * 1024, ...options })
 }
-async function orca(argv, allowFailure = false) {
-  let output
-  try { output = await invoke(cli, [...argv, '--json']) } catch (error) {
-    if (!error.stdout) throw error
-    output = { stdout: error.stdout }
-  }
-  const value = JSON.parse(output.stdout)
-  if (!value.ok && !allowFailure) throw new Error(`${value.error?.code}: ${value.error?.message}`)
-  return value
+async function orca(argv, allowFailure = false, options) {
+  return invokeOrcaJson(invoke, cli, argv, allowFailure, options)
 }
-async function request(name, data) {
-  return (await orca(['plugin', 'dev', 'request', stage, name, ...(data === undefined ? [] : ['--data', JSON.stringify(data)])])).result.result
+async function request(name, data, options) {
+  return (await orca(['plugin', 'dev', 'request', stage, name, ...(data === undefined ? [] : ['--data', JSON.stringify(data)])], false, options)).result.result
 }
 async function availablePort() {
   const server = createServer()
@@ -116,22 +111,61 @@ async function executePlan(action, workspaceId) {
 }
 
 console.log(`Sandbox directory: ${root}`)
-try {
+sandbox: try {
+  if (piLiveReconnect) {
+    assert.ok(!keep && !args.has('--install'), 'Live Pi reconnect uses an existing OPENRIG_TEST_RIG and always cleans up')
+    assert.ok(path.isAbsolute(cli), 'Set ORCA_CLI_COMMAND to the absolute Orca CLI path')
+    assert.ok(path.isAbsolute(process.env.ORCA_TEST_APP_EXECUTABLE || ''), 'Set ORCA_TEST_APP_EXECUTABLE to the absolute Orca desktop executable path')
+    assert.ok(path.isAbsolute(process.env.OPENRIG_TEST_RIG || ''), 'Set OPENRIG_TEST_RIG to the absolute npm-installed OpenRig executable path')
+    report.versions.orcaCli = (await invoke(cli, ['--version'])).stdout.trim()
+    assert.match(report.versions.orcaCli, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, 'Could not determine the Orca CLI version')
+  }
   await Promise.all([stagePlugin(stage), mkdir(project), mkdir(home), seedFreshOrcaProfile(path.join(root, 'orca'))])
+  if (piLiveReconnect) await instrumentReconnectWorker(stage)
   const install = args.has('--install')
   const rigPath = process.env.OPENRIG_TEST_RIG
   if (!rigPath && !install) throw new Error('Set OPENRIG_TEST_RIG to an existing rig executable, or use --install to test the first-run installer in an Orca terminal')
   // Installation reuses the real npm/1Password environment; no provider/daemon runs until HOME
   // is switched to the isolated home below. Only npm cache and the private prefix are written.
   let config = sandboxConfig(root, { install, rigPath, daemonPort: await availablePort() })
-  // Add the fixture's working directory as a folder workspace in the isolated Orca only.
-  const opened = await orca(['open'])
+  if (piLiveReconnect) {
+    const bin = path.join(root, 'bin'), tmux = await findExecutable('tmux', env)
+    assert.ok(tmux, 'An installed tmux executable is required')
+    await mkdir(bin)
+    // Orca's trusted worker inherits PATH but strips profile and other private env variables.
+    // Route CLI/terminal lookups back to this profile even from the worker's restricted env.
+    const writeShim = (name, variable, value, executable) => writeFile(path.join(bin, name),
+      `#!/bin/sh\nexport ${variable}=${quote(value)}\nexec ${quote(executable)} "$@"\n`, { mode: 0o700, flag: 'wx' })
+    await Promise.all([
+      writeShim(process.platform === 'linux' ? 'orca-ide' : 'orca', 'ORCA_USER_DATA_PATH', env.ORCA_USER_DATA_PATH, cli),
+      writeShim('tmux', 'TMUX_TMPDIR', home, tmux)
+    ])
+    Object.assign(env, { HOME: home, PATH: `${bin}${path.delimiter}${env.PATH}`, XDG_CONFIG_HOME: path.join(home, '.config'), ORCA_CLI_COMMAND: cli, TMUX_TMPDIR: home })
+    config = configFrom({ ...config, tmuxPath: path.join(bin, 'tmux') })
+    const selected = await rigInvocation(config.rigPath, config.nodePath)
+    report.versions.openrig = (await invoke(selected.file, [...selected.args, '--version'], { env: environment(config, env) })).stdout.trim().split(/\s/, 1)[0]
+    assert.match(report.versions.openrig, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, 'Could not determine the OpenRig CLI version')
+    for (const key of ['XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE']) if (process.env[key]) env[key] = process.env[key]
+    const { ORCA_BACKGROUND_LAUNCH: _background, ...desktopEnv } = env
+    testDesktop = launchTestDesktop(process.env.ORCA_TEST_APP_EXECUTABLE, desktopEnv)
+  }
+  // Use the explicitly launched desktop for this mode; don't ask the CLI to launch a second app.
+  const opened = testDesktop ? await until(async () => {
+    testDesktop.assertRunning()
+    const status = await orca(['status'])
+    assert.equal(status.result.app.pid, testDesktop.pid, 'The CLI must target the launched Live Pi desktop')
+    assert.equal(status.result.runtime.state, 'ready')
+    return status
+  }, 30000) : await orca(['open'])
   report.versions.orca = opened.result.runtime.appVersion
   const candidatePid = opened.result.app.pid
   const appCommand = (await invoke('ps', ['-p', String(candidatePid), '-o', 'command='])).stdout
   assert.ok(appCommand.includes(path.join(root, 'orca')) || appCommand.includes(await realpath(path.join(root, 'orca'))), 'Refusing to use an Orca process outside the isolated profile')
   runtimePid = candidatePid
-  assert.equal(report.versions.orca, '1.4.258', 'The seeded onboarding contract is pinned to Orca 1.4.258')
+  if (testDesktop) {
+    assert.equal(runtimePid, testDesktop.pid, 'The CLI must target the launched Live Pi desktop')
+    assert.equal(report.versions.orca, report.versions.orcaCli, 'Use the CLI from the same Orca release as the desktop')
+  } else assert.equal(report.versions.orca, '1.4.258', 'The seeded onboarding contract is pinned to Orca 1.4.258')
   await until(async () => {
     const result = await orca(['status'])
     assert.equal(result.result.runtime.state, 'ready')
@@ -175,6 +209,13 @@ try {
   await until(async () => { const data = await request('seats.list'); assert.deepEqual(data.seats, []); await daemonReservationReleased() })
   daemonStartPending = false
   check('daemon-no-agents', 'Isolated loopback daemon starts with no kernel or agents')
+  if (piLiveReconnect) {
+    browserStep = 'pi-live-reconnect'
+    await checkPiLiveReconnect({ root, config, rig, rigVersion: report.versions.openrig, workspace, orca, request, until, check, testDesktop })
+    report.visual = 'native-panel-exercised'
+    report.exitCode = 0
+    break sandbox
+  }
   const consoleReview = await request('setup.prepare', { action: 'console', workspaceId: workspace.id, consoleSource: 'configured' })
   assert.equal(consoleReview.console.port, config.daemonPort); assert.equal(consoleReview.console.source, 'configured'); assert.equal(consoleReview.command.includes('--shared'), false); assert.match(consoleReview.command, /OPENRIG_NO_KERNEL=1/)
   const consoleReceipt = await request('setup.execute', { planId: consoleReview.id, workspaceId: workspace.id }); terminalId = consoleReceipt.terminalId
@@ -451,14 +492,14 @@ try {
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('refresh-pods').disabled)`), true))
   await evaluate(`(()=>{const d=${controlDoc},pod=d.getElementById('dashboard-pod');pod.value=${JSON.stringify(observedPodFixture.pod.key)};pod.dispatchEvent(new Event('change',{bubbles:true}));return JSON.stringify(true)})()`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('pod-start-controls').hidden && !${controlDoc}.getElementById('refresh-pods').disabled)`), true))
-  assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},panel=d.getElementById('pod-start-controls'),buttons=d.querySelectorAll('#seat-start-list button');return buttons.length===1&&buttons[0].disabled&&!d.getElementById('seat-start-connection').hidden&&d.getElementById('workspace-destination-control').parentElement.id==='seat-start-destination'&&Boolean(panel.compareDocumentPosition(d.getElementById('user-report-panel'))&4)&&Boolean(panel.compareDocumentPosition(d.querySelector('.topology-scope'))&4)&&d.documentElement.scrollWidth<=d.documentElement.clientWidth+1;})())`), true)
+  assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},panel=d.getElementById('pod-start-controls'),buttons=d.querySelectorAll('#seat-start-list button');return buttons.length===1&&buttons[0].disabled&&!d.getElementById('seat-start-connection').hidden&&d.getElementById('workspace-destination-control').parentElement.id==='seat-start-destination'&&Boolean(panel.compareDocumentPosition(d.getElementById('user-report-panel'))&4)&&d.getElementById('dashboard-view').firstElementChild===d.querySelector('.topology-scope')&&Boolean(d.getElementById('pi-live').compareDocumentPosition(panel)&4)&&d.documentElement.scrollWidth<=d.documentElement.clientWidth+1;})())`), true)
   await evaluate(`JSON.stringify((window.reportControlProbe.routingMatches=true,${controlDoc}.getElementById('refresh-pods').click(),true))`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('refresh-pods').disabled && ${controlDoc}.getElementById('seat-start-connection').hidden)`), true))
   assert.equal(await evaluate(`JSON.stringify(${controlDoc}.querySelector('#seat-start-list button').disabled)`), true, 'A result workspace is still required')
   await evaluate(`(()=>{const d=${controlDoc},workspace=d.getElementById('plugin-workspace');workspace.value=${JSON.stringify(workspace.id)};workspace.dispatchEvent(new Event('change',{bubbles:true}));d.querySelector('#seat-start-list button').click();return JSON.stringify(true)})()`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('plugin-review').hidden)`), true))
   assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},call=window.reportControlProbe.calls.filter(c=>c.name==='setup.prepare').at(-1);return call.input.action==='launch-seat'&&call.input.seatKey===window.reportControlProbe.startSeatKey&&call.input.podKey===${JSON.stringify(observedPodFixture.pod.key)}&&call.input.instanceKey===${JSON.stringify(inventory.connection.key)}&&!d.getElementById('startup-consent').hidden&&!d.getElementById('startup-risk').checked&&d.getElementById('confirm-operation').disabled&&!window.reportControlProbe.calls.some(c=>c.name==='setup.execute'||c.name==='config.save'||c.name==='pods.connect');})())`), true)
-  check('seat-start-controls', 'Pod selection exposes per-seat start reviews above reports/DAG, with visible routing/workspace prerequisites at 274px; unsupported runtimes have no start button and risk consent remains required; no agent or mutation was executed')
+  check('seat-start-controls', 'Pod selection exposes per-seat start reviews below the diagram and Live Pi, above reports, with visible routing/workspace prerequisites at 274px; unsupported runtimes have no start button and risk consent remains required; no agent or mutation was executed')
   await evaluate(`(()=>{const d=${controlDoc};d.getElementById('cancel-operation').click();d.querySelector('#live-seats [data-operation="export-pi-html"]').click();return JSON.stringify(true)})()`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('plugin-review').hidden)`), true))
   assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},call=window.reportControlProbe.calls.filter(c=>c.name==='setup.prepare').at(-1);return d.querySelectorAll('#live-seats [data-operation="export-pi-html"]').length===1&&call.input.action==='export-pi-html'&&call.input.seatKey===window.reportControlProbe.startSeatKey&&call.input.podKey===${JSON.stringify(observedPodFixture.pod.key)}&&call.input.instanceKey===${JSON.stringify(inventory.connection.key)}&&d.getElementById('review-target').textContent.includes('pi-session-fixture')&&d.getElementById('review-target').textContent.includes('Native Pi history #.jsonl')&&d.getElementById('confirm-operation').textContent==='Export HTML and open in Orca';})())`), true)
@@ -529,7 +570,7 @@ try {
   if (keep) console.log('Keeping this disposable daemon and plugin loaded for manual inspection.')
   report.exitCode = 0
 } catch (error) {
-  report.error = `${browserStep ? `${browserStep}: ` : ''}${String(error)}`
+  report.error = `${browserStep ? `${browserStep}: ` : ''}${formatSandboxError(error)}`
   if (previewPage) try {
     const inspected = await orca(['eval', '--page', previewPage, '--expression', 'JSON.stringify({hidden:document.getElementById("seat-report-tooltip")?.hidden,hasPre:!!document.querySelector("#seat-report-tooltip pre"),labels:[...document.querySelectorAll("#seat-report-tooltip strong,#seat-report-tooltip p")].map(e=>e.textContent),nodeCount:document.querySelectorAll("#diagram g.node[role=button]").length})'])
     report.tooltipDiagnostic = JSON.parse(inspected.result.result)
@@ -555,6 +596,10 @@ try {
       })
       const reservation = daemonStartPending ? await lstat(path.join(rigEnv.OPENRIG_HOME, 'daemon-start.lock')).catch(error => { if (error.code !== 'ENOENT') throw error }) : null
       await cleanup('native daemon stop', () => native('stop'))
+      if (piLiveReconnect && !daemonStartPending) await until(async () => {
+        assert.equal(await status(), 'Daemon stopped')
+        await unlocked()
+      }, 10000)
       if (daemonStartPending) {
         let lateStopAttempts = 0, lateStopDispatched = false
         const stopped = () => until(async () => {
@@ -620,6 +665,7 @@ try {
       }
     }
     if (runtimePid) await cleanup('sandbox desktop', () => stopOwned(runtimePid))
+    if (testDesktop) await cleanup('Live Pi test desktop', () => testDesktop.close())
     const daemonDir = path.join(root, 'orca', 'daemon')
     try {
       for (const file of await readdir(daemonDir)) {

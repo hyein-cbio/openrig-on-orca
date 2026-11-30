@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectTopology, createTopologyNavigation, topologyViewSummary } from '../src/topology-view.mjs'
+import { projectTopology, createTopologyNavigation, topologyViewCaption, topologyViewSummary } from '../src/topology-view.mjs'
 import { topologyMermaid, parseTopology, SAMPLE_TOPOLOGY } from '../src/visualizer/topology.mjs'
 
 function graph(ids, relationships = []) {
@@ -13,6 +13,12 @@ function star(count = 7) {
   const children = Array.from({ length: count }, (_, i) => `worker${i}`)
   return graph(['root', 'hub', ...children], [['root', 'hub'], ...children.map(child => ['hub', child])])
 }
+
+test('a complete five-seat map needs no caption; an incomplete read is explicit', () => {
+  const map = projectTopology({ ...graph(['a', 'b', 'c', 'd', 'e']), source: 'inventory', relationsStatus: 'complete' })
+  assert.equal(topologyViewCaption(map), '')
+  assert.equal(topologyViewCaption({ ...map, relationsStatus: 'unavailable' }), 'Relationship observation: unavailable')
+})
 
 test('six unique children remain visible; seven form a drill-down boundary, excluding the parent link', () => {
   assert.equal(projectTopology(star(6)).nodes.length, 8)

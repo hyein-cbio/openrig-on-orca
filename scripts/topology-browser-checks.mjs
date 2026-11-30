@@ -37,7 +37,7 @@ export async function checkTopologyDrilldown(evaluate, until, capture = async ()
   await activate('hub'); await expectView('Main → hub', 8)
   value = await inspect()
   assert.equal(value.mainHidden, false); assert.equal(value.backHidden, true); assert.equal(value.code.startsWith('flowchart TB'), true)
-  assert.match(value.summary, /1 arrows into the focus root not drawn/)
+  assert.match(value.summary, /1 return link omitted/)
   // Test geometry, not merely a direction string: the focus root must be above every child.
   const centers = await evaluate(`JSON.stringify([...document.querySelectorAll('#diagram g.node')].map(n=>{const r=n.getBoundingClientRect();return {label:n.getAttribute('aria-label'),y:r.y+r.height/2}}))`)
   const rootY = centers.find(node => node.label === 'Inspect hub').y
