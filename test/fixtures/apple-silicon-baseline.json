@@ -221,7 +221,7 @@
     "test/pods.test.mjs": "14dac0f92fd5b7a9ed5359646ba0e4ce0d382d1cc416e96df998307178feb4dc",
     "test/refresh-clock.mjs": "f5ec7700458322c89ad56c40c7c45e9c0b499eae94786b41edbab9a7dd76c5e8",
     "test/refresh-loop.test.mjs": "e30752a6857d5d8c21889c61b2eb6e49514acf79b09a67f7cb83878c0da3ba62",
-    "test/review-fixes.test.mjs": "32530614742d06c83695649009ee5f8d95e5c30db8b6fd0a4948c4d21326e84b",
+    "test/review-fixes.test.mjs": "de4e9cb831c9cbbeea5332208e41c54628678737ccdf38cedd6f11299d76dd6f",
     "test/runtime.test.mjs": "ed81c9463155595783922b907ef13cfb4bfa32c9c4555063ff1710f207044b5e",
     "test/seat-instructions.test.mjs": "615b9662583c20e56d97d64c844a0dc3317b514501b4123649d013916d165fee",
     "test/seat-reports.test.mjs": "297ab630084001ee70daddf70dff0a0cff81e35408b230160aa00b225db7f001",

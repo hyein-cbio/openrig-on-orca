@@ -230,11 +230,15 @@ test('reconnect gate cancels an in-flight DevTools pipe probe at the real deadli
 })
 
 test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadline, ignores buffered stdout on abort, and keeps the last failed check', async () => {
-  const children = []
+  const children = [], aborted = []
   const invoke = (file, args, options) => new Promise((resolve, reject) => {
+    assert.equal(args.at(-1), '--json')
     const child = execFile(file, args, options, (error, stdout, stderr) => {
-      if (error) reject(Object.assign(error, { stdout, stderr }))
-      else resolve({ stdout, stderr })
+      if (error) {
+        const failure = Object.assign(error, { stdout, stderr })
+        if (options?.signal?.aborted) aborted.push(failure)
+        reject(failure)
+      } else resolve({ stdout, stderr })
     })
     children.push(child)
   })
@@ -250,9 +254,13 @@ test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadli
         const reply = await invokeOrcaJson(invoke, process.execPath, ['-e', script, '--'], false, { signal })
         assert.equal(reply.result.calls.filter(call => call.name === 'setup.execute').length, 1, 'Expected one setup.execute call')
       }))
-    }, { timeoutMs: 1200, intervalMs: 25 }).catch(err => err)
+    }, { timeoutMs: 1500, intervalMs: 25 }).catch(err => err)
     assert.ok(Date.now() - started < 4500, 'CLI cancellation must not wait for the hung subprocess')
     assert.equal(children.length, 2)
+    assert.equal(aborted.length, 1)
+    assert.equal(aborted[0].code, 'ABORT_ERR')
+    assert.equal(aborted[0].cause?.name, 'TimeoutError')
+    assert.deepEqual(JSON.parse(aborted[0].stdout), { ok: true, result: { calls: [{ name: 'setup.execute' }] } })
     if (children[1].exitCode === null && children[1].signalCode === null) await once(children[1], 'exit', { signal: AbortSignal.timeout(3000) })
     assert.ok(children[1].exitCode !== null || children[1].signalCode !== null)
     assert.match(formatSandboxError(error), /Reconnect setup deadline expired.*while waiting for setup\.execute dispatch.*Expected one setup\.execute call/)
