@@ -75,6 +75,32 @@ export function formatSandboxError(error) {
   return parts.join(' | cause: ') || String(error)
 }
 
+export const PI_RECONNECT_CHECKS = Object.freeze([
+  'runtime-verified', 'daemon-opened', 'daemon-no-agents', 'native-empty-inventory', 'tui-console',
+  'pi-live-review-keeps-follow', 'pi-live-hidden-result', 'pi-live-explicit-resume', 'pi-live-sqlite-identity',
+  'stale-daemon-unavailable', 'pi-seat-preserved-after-daemon-restart', 'cleanup-complete'
+])
+
+export function assertPiReconnectReport(report) {
+  if (report.exitCode !== 0 || report.error) throw new Error('Live Pi reconnect suite did not succeed')
+  if (!Array.isArray(report.warnings) || report.warnings.length) throw new Error('Live Pi reconnect cleanup is unverified')
+  if (report.visual !== 'native-panel-exercised') throw new Error('Native Live Pi panel evidence is missing')
+  const version = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/
+  const { orca, orcaCli, node, openrig } = report.versions || {}
+  if (!version.test(orca) || orca !== orcaCli || !version.test(openrig) || !/^v\d+\.\d+\.\d+$/.test(node)) {
+    throw new Error('Expected matching Orca desktop/CLI and observed OpenRig/Node versions')
+  }
+  if (!Array.isArray(report.checks)) throw new Error('Live Pi reconnect check evidence is missing')
+  const seen = new Set()
+  for (const check of report.checks) {
+    if (typeof check?.id !== 'string' || typeof check.detail !== 'string' || !check.detail.trim()) throw new Error('Live Pi reconnect check has no evidence')
+    if (seen.has(check.id)) throw new Error(`Duplicate Live Pi reconnect check: ${check.id}`)
+    seen.add(check.id)
+  }
+  for (const id of PI_RECONNECT_CHECKS) if (!seen.has(id)) throw new Error(`Missing Live Pi reconnect check: ${id}`)
+  if (report.checks.at(-1).id !== 'cleanup-complete') throw new Error('Live Pi reconnect cleanup must be the final check')
+}
+
 export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agents', 'existing-daemon-start', 'tui-console', 'example-opened', 'two-seats', 'pod-inventory', 'native-relationships', 'seat-attached', 'detach-preserves-seat', 'example-stopped', 'templates-validated', 'frozen-launch-review', 'frozen-terminal-launch', 'unified-panel', 'topology-layout', 'topology-drilldown', 'report-tooltip', 'user-report-cards', 'user-report-controls', 'tui-controls', 'instance-controls', 'seat-start-controls', 'messages-controls', 'pi-html-controls', 'refresh-render-stability', 'refresh-visibility', 'cleanup-complete']
 export function assertLiveReport(report, { install = false } = {}) {
   if (report.exitCode !== 0 || report.error) throw new Error('Live suite did not succeed')

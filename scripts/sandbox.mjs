@@ -13,7 +13,7 @@ import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInv
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
-import { cleanCiEnvironment, formatSandboxError, invokeOrcaJson, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
+import { assertPiReconnectReport, cleanCiEnvironment, formatSandboxError, invokeOrcaJson, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
@@ -210,11 +210,14 @@ sandbox: try {
   daemonStartPending = false
   check('daemon-no-agents', 'Isolated loopback daemon starts with no kernel or agents')
   if (piLiveReconnect) {
-    browserStep = 'pi-live-reconnect'
-    await checkPiLiveReconnect({ root, config, rig, rigVersion: report.versions.openrig, workspace, orca, request, until, check, testDesktop })
-    report.visual = 'native-panel-exercised'
-    report.exitCode = 0
-    break sandbox
+    browserStep = 'native-empty-inventory'
+    const inventory = await request('pods.list', { source: 'configured' })
+    assert.equal(inventory.connection.home, await realpath(rigEnv.OPENRIG_HOME))
+    assert.equal(inventory.connection.port, config.daemonPort)
+    assert.equal(inventory.connection.matchesConfigured, true)
+    assert.deepEqual({ seats: inventory.seats, pods: inventory.pods }, { seats: [], pods: [] })
+    check('native-empty-inventory', 'The reachable private daemon returns a verified empty roster, not an unavailable observation')
+    browserStep = 'tui-console'
   }
   const consoleReview = await request('setup.prepare', { action: 'console', workspaceId: workspace.id, consoleSource: 'configured' })
   assert.equal(consoleReview.console.port, config.daemonPort); assert.equal(consoleReview.console.source, 'configured'); assert.equal(consoleReview.command.includes('--shared'), false); assert.match(consoleReview.command, /OPENRIG_NO_KERNEL=1/)
@@ -226,6 +229,75 @@ sandbox: try {
   await until(async () => assert.rejects(stat(consoleReview.consoleRuntime), { code: 'ENOENT' }))
   assert.equal((await request('environment.scan')).daemon.status, 'reachable', 'Closing the TUI must preserve the daemon')
   check('tui-console', 'The reviewed configured CLI opened a real standalone rig tui in an Orca PTY for an empty no-kernel instance; opening/closing it created no seats and left the daemon running')
+  if (piLiveReconnect) {
+    browserStep = 'pi-live-reconnect'
+    const { verifyReplacement } = await checkPiLiveReconnect({ root, config, rig, rigVersion: report.versions.openrig, workspace, orca, request, until, check, testDesktop })
+    // Restore the actual CLI before exercising outage and restart; the launch shim cannot start a daemon.
+    await request('config.save', config)
+    const nativeHome = await realpath(rigEnv.OPENRIG_HOME)
+    assert.equal(nativeHome, path.join(await realpath(root), 'data', 'instance'))
+    await symlink(nativeHome, path.join(home, '.openrig'))
+    const before = await request('pods.list', { source: 'configured' })
+    assert.equal(before.seats.length, 1)
+    assert.equal(before.seats[0].runtime, 'pi')
+    assert.equal(before.seats[0].status, 'exited')
+    const recordPath = path.join(nativeHome, 'daemon.json'), dbPath = path.join(nativeHome, 'openrig.sqlite')
+    const record = await readFile(recordPath), { pid, port, db } = JSON.parse(record.toString('utf8'))
+    assert.ok(Number.isSafeInteger(pid) && pid > 1)
+    assert.equal(String(port), config.daemonPort)
+    assert.equal(await realpath(db), dbPath)
+    const database = await stat(dbPath)
+
+    browserStep = 'stale-daemon-unavailable'
+    await invoke(rig.file, [...rig.args, 'daemon', 'stop'], { env: rigEnv })
+    await until(async () => {
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+      await assert.rejects(stat(recordPath), { code: 'ENOENT' })
+      await daemonReservationReleased()
+    })
+    daemonStarted = false
+    await writeFile(recordPath, record, { flag: 'wx', mode: 0o600 })
+    assert.equal((await request('environment.scan')).daemon.status, 'unavailable')
+    for (const source of ['tui', 'configured']) {
+      const offline = await orca(['plugin', 'dev', 'request', stage, 'pods.list', '--data', JSON.stringify({ source })], true)
+      assert.equal(offline.ok, false)
+      assert.equal(offline.error?.code, 'plugin_request_failed')
+      assert.match(offline.error?.message || '', /Cannot read OpenRig seats/)
+    }
+    assert.deepEqual(await readFile(recordPath), record, 'Observation must not clean up stale native state')
+    check('stale-daemon-unavailable', 'Both worker routes reject an offline daemon with a stale PID record instead of showing a verified empty roster; reads leave its record intact')
+
+    browserStep = 'pi-seat-preserved-after-daemon-restart'
+    const target = await request('instance.inspect', { source: 'tui' })
+    assert.equal(target.status, 'startable', target.detail)
+    assert.equal(target.databaseExists, true)
+    const review = await request('setup.prepare', { action: 'start-daemon', workspaceId: workspace.id, daemonSource: 'tui', daemonKey: target.key })
+    assert.equal(review.daemon.database, dbPath)
+    assert.equal(review.daemon.port, config.daemonPort)
+    assert.match(review.command, /--no-kernel/)
+    daemonStarted = daemonStartPending = true
+    await request('setup.execute', { planId: review.id, workspaceId: workspace.id })
+    await until(async () => {
+      const recovered = await request('pods.list', { source: 'tui' })
+      assert.equal(recovered.connection.key, before.connection.key)
+      assert.equal(recovered.connection.matchesConfigured, true)
+      assert.deepEqual(recovered.pods, before.pods)
+      assert.deepEqual(recovered.seats, before.seats)
+      await daemonReservationReleased()
+    })
+    daemonStartPending = false
+    const recovered = await request('environment.scan')
+    assert.equal(recovered.daemon.status, 'reachable')
+    assert.equal(recovered.config.instanceHome, config.instanceHome)
+    assert.equal(recovered.config.daemonPort, config.daemonPort)
+    const reopenedDatabase = await stat(dbPath)
+    assert.deepEqual([reopenedDatabase.dev, reopenedDatabase.ino], [database.dev, database.ino])
+    await verifyReplacement()
+    check('pi-seat-preserved-after-daemon-restart', 'The reviewed no-kernel start reopens the same DB, stopped Pi seat and committed resume file without changing routing or starting a seat')
+    report.visual = 'native-panel-exercised'
+    report.exitCode = 0
+    break sandbox
+  }
   const demo = await executePlan('example-demo', workspace.id)
   rigName = demo.plan.example.rigName
   fixtureStarted = true
@@ -680,6 +752,10 @@ sandbox: try {
     if (daemonStarted && rig && daemonStartPending) await stopDaemon()
     if (process.exitCode) report.exitCode = 1
     else check('cleanup-complete', 'Fixture, daemon, plugin, terminals and profile-owned desktop/terminal-host processes cleaned up')
+  }
+  if (piLiveReconnect && report.exitCode === 0) {
+    try { assertPiReconnectReport(report) }
+    catch (error) { report.error = formatSandboxError(error); report.exitCode = 1; process.exitCode = 1 }
   }
   if (output) {
     await mkdir(artifactDirectory, { recursive: true })

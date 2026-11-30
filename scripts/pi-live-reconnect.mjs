@@ -305,6 +305,7 @@ if (args[0] === '--version' || (args[0] === 'ps' && args.includes('--no-cleanup'
     rigId, podId, logicalId, session, marker, resultMarker, launchReceipt, launchArgs, rigPath,
     append: text => appendFile(exact, entry(text)),
     verifyInitial: () => verifyToken(exact),
+    verifyReplacement: () => verifyToken(replacement),
     async replaceRunner() {
       await writeFile(replacement, record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement))
       await setRunner(replacement, 'replacement')
@@ -459,6 +460,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     await click('#pi-live-close')
     await until(() => expectStopped([follow, resumed]))
     await orca(['terminal', 'close', '--terminal', terminalId])
+    return { verifyReplacement: fixture.verifyReplacement }
   } finally {
     await desktop.close()
   }

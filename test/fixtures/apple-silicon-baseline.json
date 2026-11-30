@@ -47,9 +47,9 @@
     "package-lock.json": "4a080c56fd939ec9d749e9380106fcebb93bea2eb182ef4fd5bfcc1a22561631",
     "package.json": "dffbee3d74507fb1c2175cfdbd3d3b8013f754baf13595dd19925645321eb939",
     "scripts/build-visualizer.mjs": "7330fab5ce16d904f3e2e214d4c857b6aa3853ee4b4f9b778e948917764b7d02",
-    "scripts/ci-support.mjs": "b2662d70bf42d128b0e68e7ef308f7b05c79a7d82672927a3e65fa3549ecbe3a",
+    "scripts/ci-support.mjs": "98372c024a77c79d2898f9a0c97a907015dc56a7f5bf1c4dbfdcd6021ef62c94",
     "scripts/preview-topology.mjs": "649d024123a963b2e27b984b7e48c174fff3bdfb471fae358e52ff13105135df",
-    "scripts/sandbox.mjs": "2319c13937ab50c960eb4a642a2c5b0c9061fddac4638b99ebeaf17edf82e8d5",
+    "scripts/sandbox.mjs": "31ae96b2893cfe78d720be93c3746ce842a519a8a504b09f20540d94ce839fea",
     "scripts/scan-secrets.mjs": "337456268ab5249ea4682aaabd05718676609a89962ecca38bfc6747950e8a6d",
     "scripts/stage.mjs": "6f82e7a732f89aabd4d227c86d3afe6bb9a92df3cd4bce5a5b6f81a7ff11721c",
     "scripts/visualizer-inputs.mjs": "bbbad94634733c60a3002972848928bd77b087a6f2aeacaa6a0741130d7f514a",
@@ -208,7 +208,7 @@
     "src/workspace-labels.mjs": "8328b2fbb4c79221bfdbcdbba524e2c2f53ca48974cf5b548edaa943658ef6ec",
     "test/action-files.test.mjs": "9af3a6e6e9df6a3038cf2ee6f36d2f864ce55e4ee5da3dd8d3e43f101569c8ea",
     "test/attributes.test.mjs": "182c8a74d1e974b818e8a4ecdd8188d42e1bcd3109c20eaa76dc273d8d947a0c",
-    "test/auto-refresh.test.mjs": "29e669fff8021dabd1bde022355a57c1b07c1a7cb8dc001b3ab5b16dc445ff30",
+    "test/auto-refresh.test.mjs": "b361fbcf24636f414194dba16328e84eb1db831113479d644d2b52a9631412e3",
     "test/ci.test.mjs": "eac4da5cb7fb1bd5b7cf094882c7183156a31bda878ff52f66b521b97529e64f",
     "test/examples.test.mjs": "152d887a96a20187580e83c86b942775fa845efbd64ae10ca0c8937ba6fb7731",
     "test/ignore.test.mjs": "8a63f022eace235c42d2eb0383efb01c113009287514a77c0fed7ad1faf08925",
@@ -235,6 +235,8 @@
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
     "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
     "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
-    "scripts/pi-live-reconnect.mjs": "da30cfa282c7b14b3b024d4966beaa9a280e9c53651ba23dd27cfca98c025a61"
+    "scripts/pi-live-reconnect.mjs": "c6d75b2564798dae82fe01a0e206c060ebb6395930cf9764693ab164cd803e49",
+    "test/native-inventory-outage.test.mjs": "a9a50366a0fa176dddec8fee32313a0145742ef62ccc73d9309360733dd2f41b",
+    "test/pi-reconnect-report.test.mjs": "0d005ac96886f978d7b1fb9ae2c6932239126946eb6664722e3c5cd330a2087e"
   }
 }
