@@ -9,14 +9,15 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { configFrom, environment, OPENRIG_VERSION, rigInvocation } from '../src/runtime.mjs'
+import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInvocation } from '../src/runtime.mjs'
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
-import { optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
+import { cleanCiEnvironment, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
 import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
+import { launchTestDesktop, checkPiLiveReconnect } from './pi-live-reconnect.mjs'
 
 const exec = promisify(execFile)
 const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -27,9 +28,10 @@ const home = path.join(root, 'home')
 const cli = process.env.ORCA_CLI_COMMAND || (process.env.ORCA_DEV_REPO_ROOT ? 'orca-dev' : process.platform === 'linux' && !process.env.ORCA_WORKSPACE_ID ? 'orca-ide' : 'orca')
 const args = new Set(process.argv.slice(2))
 const keep = args.has('--keep')
+const piLiveReconnect = args.has('--pi-live-reconnect')
 const output = optionValue(process.argv.slice(2), '--output')
 const artifactDirectory = output ? path.resolve(output) : root
-const env = { ...process.env, ORCA_USER_DATA_PATH: path.join(root, 'orca'), ORCA_BACKGROUND_LAUNCH: '1' }
+const env = { ...(piLiveReconnect ? cleanCiEnvironment(process.env) : process.env), ORCA_USER_DATA_PATH: path.join(root, 'orca'), ORCA_BACKGROUND_LAUNCH: '1' }
 for (const key of Object.keys(env)) {
   if (key.startsWith('ORCA_RUNTIME_SOURCE_') || ['ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_WORKSPACE_ID', 'ORCA_WORKTREE_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_AGENT_PANE', 'ORCA_TAB_ID'].includes(key)) delete env[key]
 }
@@ -38,7 +40,7 @@ const check = (id, detail) => report.checks.push({ id, detail })
 let fixtureStarted = false, daemonStarted = false, daemonStartPending = false, loaded = false, runtimePid, terminalId, rig, rigEnv
 let ownedWorkspacePaths = [project]
 let rigName
-let frozenFixture, previewServer, previewPage, observedPodFixture, browserStep = ''
+let frozenFixture, previewServer, previewPage, observedPodFixture, testDesktop, browserStep = ''
 
 async function invoke(command, argv, options = {}) {
   return exec(command, argv, { cwd: source, env, timeout: 45000, maxBuffer: 4 * 1024 * 1024, ...options })
@@ -116,7 +118,15 @@ async function executePlan(action, workspaceId) {
 }
 
 console.log(`Sandbox directory: ${root}`)
-try {
+sandbox: try {
+  if (piLiveReconnect) {
+    assert.ok(!keep && !args.has('--install'), 'Live Pi reconnect uses an existing OPENRIG_TEST_RIG and always cleans up')
+    assert.ok(path.isAbsolute(cli), 'Set ORCA_CLI_COMMAND to the absolute Orca CLI path')
+    assert.ok(path.isAbsolute(process.env.ORCA_TEST_APP_EXECUTABLE || ''), 'Set ORCA_TEST_APP_EXECUTABLE to the absolute Orca desktop executable path')
+    assert.ok(path.isAbsolute(process.env.OPENRIG_TEST_RIG || ''), 'Set OPENRIG_TEST_RIG to the absolute npm-installed OpenRig executable path')
+    report.versions.orcaCli = (await invoke(cli, ['--version'])).stdout.trim()
+    assert.match(report.versions.orcaCli, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, 'Could not determine the Orca CLI version')
+  }
   await Promise.all([stagePlugin(stage), mkdir(project), mkdir(home), seedFreshOrcaProfile(path.join(root, 'orca'))])
   const install = args.has('--install')
   const rigPath = process.env.OPENRIG_TEST_RIG
@@ -124,14 +134,44 @@ try {
   // Installation reuses the real npm/1Password environment; no provider/daemon runs until HOME
   // is switched to the isolated home below. Only npm cache and the private prefix are written.
   let config = sandboxConfig(root, { install, rigPath, daemonPort: await availablePort() })
-  // Add the fixture's working directory as a folder workspace in the isolated Orca only.
-  const opened = await orca(['open'])
+  if (piLiveReconnect) {
+    const bin = path.join(root, 'bin'), tmux = await findExecutable('tmux', env)
+    assert.ok(tmux, 'An installed tmux executable is required')
+    await mkdir(bin)
+    // Orca's trusted worker inherits PATH but strips profile and other private env variables.
+    // Route CLI/terminal lookups back to this profile even from the worker's restricted env.
+    const writeShim = (name, variable, value, executable) => writeFile(path.join(bin, name),
+      `#!/bin/sh\nexport ${variable}=${quote(value)}\nexec ${quote(executable)} "$@"\n`, { mode: 0o700, flag: 'wx' })
+    await Promise.all([
+      writeShim(process.platform === 'linux' ? 'orca-ide' : 'orca', 'ORCA_USER_DATA_PATH', env.ORCA_USER_DATA_PATH, cli),
+      writeShim('tmux', 'TMUX_TMPDIR', home, tmux)
+    ])
+    Object.assign(env, { HOME: home, PATH: `${bin}${path.delimiter}${env.PATH}`, XDG_CONFIG_HOME: path.join(home, '.config'), ORCA_CLI_COMMAND: cli, TMUX_TMPDIR: home })
+    config = configFrom({ ...config, tmuxPath: path.join(bin, 'tmux') })
+    const selected = await rigInvocation(config.rigPath, config.nodePath)
+    report.versions.openrig = (await invoke(selected.file, [...selected.args, '--version'], { env: environment(config, env) })).stdout.trim().split(/\s/, 1)[0]
+    assert.match(report.versions.openrig, /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, 'Could not determine the OpenRig CLI version')
+    for (const key of ['XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE']) if (process.env[key]) env[key] = process.env[key]
+    const { ORCA_BACKGROUND_LAUNCH: _background, ...desktopEnv } = env
+    testDesktop = launchTestDesktop(process.env.ORCA_TEST_APP_EXECUTABLE, desktopEnv)
+  }
+  // Use the explicitly launched desktop for this mode; don't ask the CLI to launch a second app.
+  const opened = testDesktop ? await until(async () => {
+    testDesktop.port()
+    const status = await orca(['status'])
+    assert.equal(status.result.app.pid, testDesktop.pid, 'The CLI must target the launched Live Pi desktop')
+    assert.equal(status.result.runtime.state, 'ready')
+    return status
+  }, 30000) : await orca(['open'])
   report.versions.orca = opened.result.runtime.appVersion
   const candidatePid = opened.result.app.pid
   const appCommand = (await invoke('ps', ['-p', String(candidatePid), '-o', 'command='])).stdout
   assert.ok(appCommand.includes(path.join(root, 'orca')) || appCommand.includes(await realpath(path.join(root, 'orca'))), 'Refusing to use an Orca process outside the isolated profile')
   runtimePid = candidatePid
-  assert.equal(report.versions.orca, '1.4.258', 'The seeded onboarding contract is pinned to Orca 1.4.258')
+  if (testDesktop) {
+    assert.equal(runtimePid, testDesktop.pid, 'The CLI must target the launched Live Pi desktop')
+    assert.equal(report.versions.orca, report.versions.orcaCli, 'Use the CLI from the same Orca release as the desktop')
+  } else assert.equal(report.versions.orca, '1.4.258', 'The seeded onboarding contract is pinned to Orca 1.4.258')
   await until(async () => {
     const result = await orca(['status'])
     assert.equal(result.result.runtime.state, 'ready')
@@ -175,6 +215,13 @@ try {
   await until(async () => { const data = await request('seats.list'); assert.deepEqual(data.seats, []); await daemonReservationReleased() })
   daemonStartPending = false
   check('daemon-no-agents', 'Isolated loopback daemon starts with no kernel or agents')
+  if (piLiveReconnect) {
+    browserStep = 'pi-live-reconnect'
+    await checkPiLiveReconnect({ root, config, rig, rigVersion: report.versions.openrig, workspace, orca, request, until, check, testDesktop })
+    report.visual = 'native-panel-exercised'
+    report.exitCode = 0
+    break sandbox
+  }
   const consoleReview = await request('setup.prepare', { action: 'console', workspaceId: workspace.id, consoleSource: 'configured' })
   assert.equal(consoleReview.console.port, config.daemonPort); assert.equal(consoleReview.console.source, 'configured'); assert.equal(consoleReview.command.includes('--shared'), false); assert.match(consoleReview.command, /OPENRIG_NO_KERNEL=1/)
   const consoleReceipt = await request('setup.execute', { planId: consoleReview.id, workspaceId: workspace.id }); terminalId = consoleReceipt.terminalId
@@ -555,6 +602,10 @@ try {
       })
       const reservation = daemonStartPending ? await lstat(path.join(rigEnv.OPENRIG_HOME, 'daemon-start.lock')).catch(error => { if (error.code !== 'ENOENT') throw error }) : null
       await cleanup('native daemon stop', () => native('stop'))
+      if (piLiveReconnect && !daemonStartPending) await until(async () => {
+        assert.equal(await status(), 'Daemon stopped')
+        await unlocked()
+      }, 10000)
       if (daemonStartPending) {
         let lateStopAttempts = 0, lateStopDispatched = false
         const stopped = () => until(async () => {
@@ -620,6 +671,7 @@ try {
       }
     }
     if (runtimePid) await cleanup('sandbox desktop', () => stopOwned(runtimePid))
+    if (testDesktop) await cleanup('Live Pi test desktop', () => testDesktop.close())
     const daemonDir = path.join(root, 'orca', 'daemon')
     try {
       for (const file of await readdir(daemonDir)) {

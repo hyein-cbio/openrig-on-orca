@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { appendFile, mkdir, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { instanceDirectory } from '../src/runtime.mjs'
+import { readLivePiPanel } from './pi-live-browser-state.mjs'
+
+const plugin = 'local.openrig-for-orca'
+const guestSelector = '[data-plugin-panel-surface] webview[title="OpenRig for Orca"]'
+
+export function launchTestDesktop(executable, env) {
+  // Only this disposable desktop advertises a debugging endpoint, on an ephemeral loopback port.
+  const desktop = spawn(executable, [`--user-data-dir=${env.ORCA_USER_DATA_PATH}`, '--remote-debugging-address=127.0.0.1',
+    '--remote-debugging-port=0', '--password-store=basic', '--use-mock-keychain'], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  let failure, port, tail = ''
+  desktop.on('error', error => { failure = error })
+  desktop.stderr.setEncoding('utf8').on('data', chunk => {
+    tail = (tail + chunk).slice(-8192)
+    const match = tail.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)
+    if (match) port = Number(match[1])
+  })
+  return {
+    pid: desktop.pid,
+    port() {
+      if (failure) throw failure
+      assert.equal(desktop.exitCode, null, 'The disposable Orca desktop exited before the test. Check the display and app executable.')
+      assert.equal(desktop.signalCode, null, 'The disposable Orca desktop was terminated')
+      assert.ok(port, 'The disposable Orca desktop has not published its CDP endpoint')
+      return port
+    },
+    async close() {
+      if (!desktop.pid || desktop.exitCode !== null || desktop.signalCode !== null) return
+      const controller = new AbortController()
+      try {
+        const exited = once(desktop, 'exit', { signal: controller.signal })
+        desktop.kill('SIGTERM')
+        if (await Promise.race([exited.then(() => true), delay(3000, false, { ref: false })])) return
+        desktop.kill('SIGKILL')
+        await Promise.race([exited, delay(5000, undefined, { ref: false }).then(() => { throw new Error('The disposable Orca desktop did not exit') })])
+      } finally { controller.abort() }
+    }
+  }
+}
+
+async function connectPanel(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })
+  assert.ok(response.ok, 'Could not list disposable Orca renderer targets')
+  const pages = (await response.json()).filter(target => target.type === 'page' && /^file:/.test(target.url))
+  assert.equal(pages.length, 1, 'Expected one Orca desktop renderer target')
+  const endpoint = new URL(pages[0].webSocketDebuggerUrl)
+  assert.equal(endpoint.origin, `ws://127.0.0.1:${port}`)
+  const socket = new WebSocket(endpoint)
+  try { await once(socket, 'open', { signal: AbortSignal.timeout(3000) }) }
+  catch (error) { socket.close(); throw error }
+  let sequence = 0
+  const calls = new Map()
+  const rejectPending = () => {
+    for (const call of calls.values()) call.reject(new Error('Orca renderer CDP connection closed'))
+  }
+  socket.addEventListener('close', rejectPending)
+  socket.addEventListener('error', rejectPending)
+  socket.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data), call = calls.get(message.id)
+    if (!call) return
+    if (message.error || message.result.exceptionDetails) {
+      call.reject(new Error(message.error?.message || message.result.exceptionDetails.exception?.description || 'Orca renderer evaluation failed'))
+    } else call.resolve(message.result.result.value)
+  })
+  return {
+    async evaluate(expression) {
+      assert.equal(socket.readyState, WebSocket.OPEN)
+      const id = ++sequence
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Orca renderer evaluation timed out')), 5000)
+        calls.set(id, { resolve, reject, timeout })
+        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+      }).finally(() => { clearTimeout(calls.get(id)?.timeout); calls.delete(id) })
+    },
+    close: () => socket.close()
+  }
+}
+
+const record = (type, fields) => JSON.stringify({ type, ...fields }) + '\n'
+const entry = content => record('message', { message: { role: 'user', content } })
+
+async function seedPiFixture(root, config, rig, workspace) {
+  const home = await realpath(instanceDirectory(config))
+  assert.equal(home, path.join(await realpath(root), 'data', 'instance'))
+  const dbPath = path.join(home, 'openrig.sqlite')
+  const daemon = JSON.parse(await readFile(path.join(home, 'daemon.json'), 'utf8'))
+  assert.equal(await realpath(daemon.db), dbPath)
+  assert.equal(String(daemon.port), config.daemonPort)
+  assert.equal(await realpath(dbPath), dbPath)
+  const before = await stat(dbPath)
+  const rigId = 'pi-fixture-rig', logicalId = 'dev.leader', podId = 'pi-fixture-pod', nodeId = 'pi-fixture-node'
+  const occupant = 'pi-fixture-occupant', session = `leader@pi-${randomUUID().slice(0, 8)}`
+  const state = path.join(home, 'state', 'pi', session), sessions = path.join(state, 'sessions')
+  const exact = path.join(sessions, '01-exact.jsonl'), decoy = path.join(sessions, '99-newer.jsonl')
+  const replacement = path.join(sessions, '02-replacement.jsonl')
+  const marker = { exact: 'Exact SQLite session', review: 'Appended during seat review', hidden: 'Appended while Dashboard was hidden',
+    decoy: 'Ineligible newer sibling', replacement: 'SQLite-authorized replacement' }
+  const resultMarker = `PI_RECONNECT_FIXTURE_${randomUUID().replaceAll('-', '')}`
+  const launchReceipt = path.join(root, 'pi-fixture-launch.json')
+  const setRunner = (sessionFile, sessionId) => writeFile(path.join(state, 'runner-state.json'), JSON.stringify({
+    ready: true, launchId: randomUUID(), sessionFile, sessionId
+  }))
+  await mkdir(sessions, { recursive: true })
+  await writeFile(exact, record('session', { version: 3, id: 'exact' }) + entry(marker.exact))
+  await writeFile(decoy, record('session', { version: 3, id: 'newer' }) + entry(marker.decoy))
+  const newer = new Date(Date.now() + 30000)
+  await utimes(decoy, newer, newer)
+  await setRunner(exact, 'exact')
+
+  let packageFile
+  for (let dir = path.dirname(await realpath(config.rigPath)); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'package.json')
+    try {
+      if (JSON.parse(await readFile(candidate, 'utf8')).name === '@openrig/cli') { packageFile = candidate; break }
+    } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+  assert.ok(packageFile, 'Use the npm-installed OpenRig executable with its SQLite binding')
+  const require = createRequire(packageFile), Database = require('better-sqlite3')
+  const shim = path.join(root, 'pi-test-cli'), rigPath = path.join(shim, 'rig.mjs')
+  await mkdir(path.join(shim, 'node_modules'), { recursive: true })
+  await symlink(path.dirname(require.resolve('better-sqlite3/package.json')), path.join(shim, 'node_modules', 'better-sqlite3'))
+  await writeFile(path.join(shim, 'package.json'), JSON.stringify({ name: '@openrig/cli', type: 'module' }))
+  const launchArgs = ['launch', '--json', '--', rigId, logicalId]
+  // The real worker prepares and dispatches its normal command to a real Orca PTY.
+  // This private CLI only forwards version/roster reads. It cannot launch Pi.
+  await writeFile(rigPath, `import { spawnSync } from 'node:child_process'
+import { realpathSync, writeFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+if (realpathSync(process.env.OPENRIG_HOME) !== ${JSON.stringify(home)} || process.env.OPENRIG_URL !== ${JSON.stringify(`http://127.0.0.1:${config.daemonPort}`)}) throw new Error('Unexpected fixture instance')
+if (args[0] === '--version' || (args[0] === 'ps' && args.includes('--no-cleanup'))) {
+  const result = spawnSync(${JSON.stringify(rig.file)}, [...${JSON.stringify(rig.args)}, ...args], { stdio: 'inherit' })
+  process.exitCode = result.status ?? 1
+} else if (JSON.stringify(args) === ${JSON.stringify(JSON.stringify(launchArgs))}) {
+  writeFileSync(${JSON.stringify(launchReceipt)}, JSON.stringify(args), { flag: 'wx' })
+  console.log(${JSON.stringify(resultMarker)})
+} else throw new Error('Unexpected fixture command')
+`, { mode: 0o700 })
+
+  const database = async task => {
+    const current = await stat(dbPath)
+    assert.equal(current.dev, before.dev)
+    assert.equal(current.ino, before.ino)
+    const db = new Database(dbPath, { fileMustExist: true, timeout: 3000 })
+    try { return db.transaction(() => task(db))() } finally { db.close() }
+  }
+  await database(db => {
+    db.prepare('INSERT INTO rigs (id, name) VALUES (?, ?)').run(rigId, 'Synthetic Live Pi')
+    db.prepare('INSERT INTO pods (id, rig_id, label, namespace) VALUES (?, ?, ?, ?)').run(podId, rigId, 'Synthetic pod', 'dev')
+    db.prepare('INSERT INTO nodes (id, rig_id, pod_id, logical_id, runtime, cwd) VALUES (?, ?, ?, ?, ?, ?)').run(nodeId, rigId, podId, logicalId, 'pi', workspace.path)
+    db.prepare('INSERT INTO bindings (id, node_id, tmux_session) VALUES (?, ?, ?)').run('pi-fixture-binding', nodeId, session)
+    db.prepare(`INSERT INTO sessions (id, node_id, session_name, status, startup_status, resume_type, resume_token)
+      VALUES (?, ?, ?, 'exited', 'ready', 'pi_session_file', ?)`).run(occupant, nodeId, session, exact)
+  })
+
+  const verifyToken = file => database(db => {
+    const observed = db.prepare(`SELECT s.id, s.node_id, s.session_name, s.resume_type, s.resume_token, b.tmux_session
+      FROM sessions s JOIN bindings b ON b.node_id = s.node_id WHERE s.node_id = ? ORDER BY s.id DESC LIMIT 1`).get(nodeId)
+    assert.deepEqual(observed, { id: occupant, node_id: nodeId, session_name: session, resume_type: 'pi_session_file', resume_token: file, tmux_session: session })
+  })
+  return {
+    rigId, podId, logicalId, session, marker, resultMarker, launchReceipt, launchArgs, rigPath,
+    append: text => appendFile(exact, entry(text)),
+    verifyInitial: () => verifyToken(exact),
+    async replaceRunner() {
+      await writeFile(replacement, record('session', { version: 3, id: 'replacement' }) + entry(marker.replacement))
+      await setRunner(replacement, 'replacement')
+    },
+    async recordReplacement() {
+      await database(db => assert.equal(db.prepare('UPDATE sessions SET resume_token = ? WHERE id = ? AND resume_token = ?').run(replacement, occupant, exact).changes, 1))
+      await verifyToken(replacement)
+    }
+  }
+}
+
+export async function checkPiLiveReconnect({ root, config, rig, rigVersion, workspace, orca, request, until, check, testDesktop }) {
+  const fixture = await seedPiFixture(root, config, rig, workspace)
+  const state = await request('config.save', { ...config, rigPath: fixture.rigPath })
+  assert.equal(state.snapshot.sqlite.status, 'ready')
+  assert.equal(state.snapshot.rigVersion.split(/\s/, 1)[0], rigVersion, 'The worker must use the selected OpenRig version')
+  const inventory = await request('pods.list', { source: 'configured' })
+  const pod = inventory.pods.find(pod => pod.podId === fixture.podId)
+  const seat = inventory.seats.find(seat => seat.rigId === fixture.rigId && seat.logicalId === fixture.logicalId)
+  assert.ok(pod && seat && inventory.connection.matchesConfigured, 'The real OpenRig roster must expose the seeded Pi seat')
+  assert.equal(seat.session, fixture.session)
+  assert.equal(seat.status, 'exited')
+  await fixture.verifyInitial()
+  const expectedScope = { source: 'configured', instanceKey: inventory.connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session }
+
+  await orca(['plugin', 'open', plugin, '--panel', 'openrig'])
+  const desktop = await until(() => connectPanel(testDesktop.port()))
+  const host = code => desktop.evaluate(`(async () => { const guest = document.querySelector(${JSON.stringify(guestSelector)}); ${code} })()`)
+  const panel = code => host(`return guest?.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)})`)
+  const snapshot = () => panel(`return (${readLivePiPanel})(document)`)
+  const click = async selector => assert.equal(await panel(`const button = document.querySelector(${JSON.stringify(selector)});
+    if (!button || button.disabled || button.hidden) return false; button.click(); return true`), true, `Cannot click ${selector}`)
+  const select = async (selector, value) => assert.equal(await panel(`const select = document.querySelector(${JSON.stringify(selector)});
+    if (!select || select.disabled || ![...select.options].some(o => o.value === ${JSON.stringify(value)})) return false;
+    select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true`), true, `Cannot select ${selector}`)
+  const enabled = selector => until(async () => assert.equal(await panel(`const control = document.querySelector(${JSON.stringify(selector)}); return Boolean(control && !control.disabled && !control.hidden)`), true, `Waiting for ${selector}`))
+  const calls = () => host('return guest.livePiProbe.calls')
+  const expectRows = rows => until(async () => assert.deepEqual((await snapshot()).rows, rows))
+  const liveButton = '#live-seats [data-live-seat]', reviewButton = '#seat-start-list [data-operation="launch-seat"]'
+  try {
+    await enabled('#pod-instance-source')
+    // Observe the host's existing guest messages. Neither the request bridge nor responses are replaced.
+    await host(`guest.livePiProbe = { calls: [], hideOnExecute: false };
+      guest.addEventListener('ipc-message', ({ args }) => {
+        const message = args?.[0], params = message?.params;
+        if (message?.kind !== 'req' || message.method !== 'plugin.request' || typeof params?.name !== 'string') return;
+        if (params.name.startsWith('pi-live.') || params.name.startsWith('setup.')) guest.livePiProbe.calls.push(params);
+        if (params.name === 'setup.execute' && guest.livePiProbe.hideOnExecute) guest.style.display = 'none';
+      }); return true`)
+    await select('#pod-instance-source', 'configured')
+    await enabled('#go-dashboard'); await click('#go-dashboard')
+    await enabled('#dashboard-pod'); await select('#dashboard-pod', pod.key)
+    await enabled('#plugin-workspace'); await select('#plugin-workspace', workspace.id)
+    await enabled(liveButton); await click(liveButton)
+    await expectRows([fixture.marker.exact])
+    const [first] = (await calls()).filter(call => call.name === 'pi-live.start')
+    const { id: follow, ...scope } = first.input
+    assert.match(follow, /^[a-f0-9]{32}$/)
+    assert.deepEqual(scope, expectedScope)
+
+    await enabled(reviewButton); await click(reviewButton)
+    // The checkbox itself can exist before setup.prepare returns, inside a hidden form.
+    await until(async () => assert.equal(await panel(`const consent = document.getElementById('startup-risk');
+      return !consent.closest('[hidden]') && !consent.disabled && !consent.checked &&
+        document.getElementById('confirm-operation').disabled`), true, 'Waiting for seat review and startup-risk consent'))
+    await fixture.append(fixture.marker.review)
+    await expectRows([fixture.marker.exact, fixture.marker.review])
+    assert.equal((await snapshot()).open, true, 'The review hid the existing Live Pi view')
+    const reviewCalls = await calls()
+    assert.equal(reviewCalls.filter(call => call.name === 'pi-live.start').length, 1)
+    assert.equal(reviewCalls.some(call => call.name === 'pi-live.stop' || call.name === 'setup.execute'), false)
+    assert.equal(reviewCalls.filter(call => call.name === 'pi-live.read').every(call => call.input.id === follow), true)
+    const review = reviewCalls.find(call => call.name === 'setup.prepare').input
+    assert.deepEqual(review, { action: 'launch-seat', workspaceId: workspace.id, spec: '', podKey: pod.key, instanceKey: scope.instanceKey, seatKey: seat.key })
+    check('pi-live-review-keeps-follow', 'The real browser displayed an append during same-seat review with the original follow ID and no stop or execution')
+
+    await host('guest.livePiProbe.hideOnExecute = true; return true')
+    await click('#startup-risk'); await click('#confirm-operation')
+    await until(async () => {
+      assert.equal(await host('return guest.style.display'), 'none')
+      const live = await snapshot()
+      assert.equal(live.paused, true)
+      assert.deepEqual(live.rows, [])
+      assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), [follow])
+    })
+    const terminalId = await until(async () => {
+      const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
+      assert.match(receipt, /Visibility: shown/)
+      const handle = receipt.match(/\bterm_[\w-]+\b/)?.[0]
+      assert.ok(handle, 'Missing result terminal handle')
+      const screen = (await orca(['terminal', 'read', '--terminal', handle, '--screen'])).result
+      assert.ok(JSON.stringify(screen).includes(fixture.resultMarker), 'The real PTY did not display the fixture launch result')
+      assert.deepEqual(JSON.parse(await readFile(fixture.launchReceipt, 'utf8')), fixture.launchArgs)
+      return handle
+    })
+    const executions = (await calls()).filter(call => call.name === 'setup.execute')
+    assert.equal(executions.length, 1)
+    assert.deepEqual(executions[0].input, { planId: executions[0].input.planId, workspaceId: workspace.id, acceptStartupRisk: true })
+    assert.ok(executions[0].input.planId)
+    check('pi-live-hidden-result', 'The real worker opened and revealed one result terminal. A controlled CSS hide of the mounted Dashboard cleared rows and stopped the original follow')
+
+    const pausedCalls = await calls()
+    await fixture.append(fixture.marker.hidden)
+    await delay(2200)
+    assert.deepEqual(await calls(), pausedCalls, 'Live Pi issued a request while hidden')
+    await host('guest.style.removeProperty("display"); return true')
+    await enabled(liveButton)
+    await delay(2200)
+    assert.deepEqual(await calls(), pausedCalls, 'Returning to the Dashboard automatically followed history')
+    const paused = await snapshot()
+    assert.equal(paused.paused && paused.resumeEnabled, true)
+    assert.deepEqual(paused.rows, [])
+    await click('#pi-live-resume')
+    await expectRows([fixture.marker.exact, fixture.marker.review, fixture.marker.hidden])
+    const starts = (await calls()).filter(call => call.name === 'pi-live.start')
+    assert.equal(starts.length, 2)
+    const { id: resumed, ...resumedScope } = starts[1].input
+    assert.match(resumed, /^[a-f0-9]{32}$/)
+    assert.notEqual(resumed, follow)
+    assert.deepEqual(resumedScope, expectedScope)
+    const resumedAt = (await calls()).length
+    check('pi-live-explicit-resume', 'The visible Dashboard stayed paused until Verify and resume created one new follow for the same scope')
+
+    await fixture.verifyInitial()
+    await fixture.replaceRunner()
+    await until(async () => {
+      const live = await snapshot()
+      assert.match(live.status, /^Waiting for verified Pi history/)
+      assert.deepEqual(live.rows, [])
+    })
+    await fixture.recordReplacement()
+    await expectRows([fixture.marker.replacement])
+    const identityCalls = await calls()
+    assert.equal(identityCalls.filter(call => call.name === 'pi-live.start').length, 2)
+    const identityReads = identityCalls.slice(resumedAt).filter(call => call.name === 'pi-live.read')
+    assert.ok(identityReads.length >= 2)
+    assert.equal(identityReads.every(call => call.input.id === resumed), true)
+    check('pi-live-sqlite-identity', 'The worker ignored a newer sibling, waited on a runner/SQLite mismatch, then read only the newly committed file for the same SQLite node and session')
+    await click('#pi-live-close')
+    await until(async () => assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), [follow, resumed]))
+    await orca(['terminal', 'close', '--terminal', terminalId])
+  } finally {
+    desktop.close()
+  }
+}

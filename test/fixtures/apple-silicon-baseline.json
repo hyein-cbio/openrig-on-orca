@@ -18,7 +18,7 @@
     "vendor/pi-esp/view.css": "a6364a83c5214a631b3586fe99977bc5624a04102029672ad5fb2c07395ccf12",
     "vendor/pi-esp/markdown.js": "c5d09c73c8ee6a6d8d010a1d45d9f73e3aeb3601105ba14973bb57ca41ec6c3f",
     "vendor/pi-esp/records.d.ts": "9a12bf9fc6e28534270bd85a84088b8cc7bf5dda069f76a25b09be52e2b47812",
-    "scripts/test-pi-live-browser.mjs": "60b3ecde2763d933fd886ffb8cad75318add154a6f29c05f825ac91283552fd5",
+    "scripts/test-pi-live-browser.mjs": "8f88cf93357b68dc6231c47db64bbb9271bab3fea502ff4a2e864108d31c58d9",
     "src/pi-live-controller.ts": "00d7f5735c4fda56c2c3b4385fde2f11320643b731494f70f875f4f12ca3c426",
     "src/pi-live-session.ts": "0c16e398bc9513b731d2d942c9d1c365aa9f37c0bddcc809e34e3daad6c332bb",
     "src/pi-live-tail.ts": "77f6e3bb13d536dc1c0499eaac04c6f6d0091def243c4b23b03d071dea4a0ef7",
@@ -49,7 +49,7 @@
     "scripts/build-visualizer.mjs": "7330fab5ce16d904f3e2e214d4c857b6aa3853ee4b4f9b778e948917764b7d02",
     "scripts/ci-support.mjs": "f15f0bd90a8c0445d5982269cf23e54edbf3269a71d16496fc1f0d73be029bb3",
     "scripts/preview-topology.mjs": "649d024123a963b2e27b984b7e48c174fff3bdfb471fae358e52ff13105135df",
-    "scripts/sandbox.mjs": "c2f891ebc25e79cf5aa6af1087e5b68b9109f81b1b3f74fdf00c849a45d6259f",
+    "scripts/sandbox.mjs": "9c6d392996c3c20092331bc209ae65f1469069a9d91698eecc49664100e4cfd8",
     "scripts/scan-secrets.mjs": "337456268ab5249ea4682aaabd05718676609a89962ecca38bfc6747950e8a6d",
     "scripts/stage.mjs": "6f82e7a732f89aabd4d227c86d3afe6bb9a92df3cd4bce5a5b6f81a7ff11721c",
     "scripts/visualizer-inputs.mjs": "bbbad94634733c60a3002972848928bd77b087a6f2aeacaa6a0741130d7f514a",
@@ -233,6 +233,8 @@
     "test/topology.test.mjs": "cd21425202221a6fa5904305aea7e6579f9913eb444e02a0c1a1b62c9d9eaa5e",
     "test/workspace-labels.test.mjs": "5efd1c4a7716b8aa1fb58d5004d8b8795bd7612e16b45f267b16bc140064fdf1",
     "test/user-reports.test.mjs": "3ee939010669f0223a75cb7ffb3c20da7b7cbecf855b1b3be76ac6502a329f4f",
-    "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8"
+    "tsconfig.json": "00764dd3f3d6f17715f9eb8675ca06645cdf992ce2d0e04707ecd42f9854a4b8",
+    "scripts/pi-live-browser-state.mjs": "f3d03641e10a4a2ddebd008ebb7fa7d5b23348189f44a4c2746f6516044127e4",
+    "scripts/pi-live-reconnect.mjs": "1296f6639468cc778285fbfa4dff8e5d317a2d8424db7ea4ad7fe972a80571e2"
   }
 }

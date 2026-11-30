@@ -168,6 +168,35 @@ The runner opens/closes only its own allowlisted loopback preview and browser ta
 
 After changing authored visualizer inputs, run `node scripts/build-visualizer.mjs` before the browser test. With local Orca running, run `node scripts/test-pi-live-browser.mjs` from this worktree. It uses the shipped bundle in a temporary Orca browser tab, a synthetic request bridge and a 390 px viewport. It checks explicit opt-in and exact scope, right-aligned prompts, inert inline Markdown, collapsed consecutive tool groups, in-place result updates, scroll preservation, selection reset and no polls after hiding. `--dark` uses a 274 px viewport; `--capture` saves a screenshot containing only the synthetic fixture. The staging tests verify the vendored pi-esp CSS and both MIT/provenance notices (pi-esp renderer and Orca prompt layout), and reject stale imported inputs. Loaded-worker and browser checks are separate; neither installs or modifies your personal plugin.
 
+### Native Dashboard reconnect (PR #4)
+
+Use a current Orca desktop and its matching CLI, a usable desktop display, an npm-installed OpenRig with its native `better-sqlite3` binding built for the Node used to run the harness, and `tmux` on `PATH`. The verified combination is macOS on Apple Silicon, Orca **1.4.284**, OpenRig **0.7.26**, Node **22.23.1**, and tmux **3.8**. Set the desktop executable separately from the CLI (on macOS, the desktop executable is `Orca.app/Contents/MacOS/Orca`). This mode records the selected versions and checks that the CLI and desktop match; the older full sandbox and CI compatibility pins are unchanged.
+
+```sh
+npm ci
+ORCA_TEST_APP_EXECUTABLE=/absolute/path/to/Orca \
+ORCA_CLI_COMMAND=/absolute/path/to/orca \
+OPENRIG_TEST_RIG=/absolute/path/to/node_modules/.bin/rig \
+node scripts/sandbox.mjs --pi-live-reconnect --approve-plugin --output ci-results/pi-live-reconnect
+```
+
+This mode launches a fresh Orca profile with an ephemeral loopback DevTools connection, uses the installed plugin's HTML guest and worker bridge, and starts a private no-kernel OpenRig daemon. It seeds a stopped Pi seat in the real OpenRig SQLite schema plus synthetic managed JSONL files. A private CLI wrapper forwards read-only roster/version requests to OpenRig and writes one marker for the exact reviewed launch command. The Orca worker still creates and reveals the real result PTY through its normal path. Pi, provider credentials, and model calls are unnecessary. The visibility case applies CSS hiding to the mounted guest when the confirmation is dispatched, then restores it. This controls the hide-before-receipt ordering independently of each desktop's sidebar behavior.
+
+Success requires exit code 0, `cleanup-complete`, and all four entries in `report.json`:
+
+| Check | Evidence |
+| --- | --- |
+| `pi-live-review-keeps-follow` | While the same seat's review is open and awaiting consent, a new JSONL row renders under the original follow ID, without a stop or another start. |
+| `pi-live-hidden-result` | Orca confirms one result-terminal navigation and the PTY renders the fixture marker. Hiding the guest clears the rows and stops the old follow. |
+| `pi-live-explicit-resume` | The hidden and restored Dashboard stays idle across a poll interval. **Verify and resume** opens one fresh follow with the same instance, pod, seat and canonical session, then renders the rows once. |
+| `pi-live-sqlite-identity` | Follow excludes a newer sibling file. Changing only the runner sidecar clears the log and waits. After the exact SQLite resume token is updated, the same follow renders only the matching replacement file. |
+
+The harness closes its result terminal and follow, unloads the staged plugin, stops the private daemon, and checks ownership before shutting down profile processes. `--keep` is disabled for this mode. The printed sandbox directory remains for diagnosis. After `cleanup-complete`, it can be removed while retaining the external `--output` report. If cleanup fails or the script is interrupted, use the printed profile and instance paths to verify and stop only the run's processes before deleting its directory.
+
+With the versions above, the desktop run exited 0 and reported all four checks plus `cleanup-complete`, with no cleanup warnings. The test drove the installed plugin and a real Orca PTY; it did not use real Pi history, start a Pi process, or call a model.
+
+**Optional real Pi / provider smoke (unverified):** In a separate disposable Orca profile and OpenRig instance, register a dedicated Pi seat with a disposable working directory and an existing managed history. Stop the seat while preserving its history, then open Live Pi, review and explicitly confirm the start, and inspect the result PTY. If native navigation hides the Dashboard, returning to it must show an empty, paused Live Pi until **Verify and resume** is clicked. If the Dashboard remains visible, follow must stay active while reviewing and reconnect to the same registered seat as Native metadata becomes ready. Verify the durable node, canonical session and SQLite resume token against the runner sidecar and Pi header. If testing a model response, use only a test account and a synthetic prompt in that isolated seat. Record whether the host actually hid the Dashboard and which history file was verified. Stop the test rig and daemon, close its terminals, unload the plugin, and remove only this separate profile and instance after shutdown.
+
 ## Pi HTML snapshots
 
 `test/pi-html-export.test.mjs` covers exact Native identity (including committed account-switch directories), newer-sibling decoys, non-Pi/personal/missing/ambiguous files, runner/header mismatches, complete-record snapshots, append/rewrite/truncation handling, isolated exporter HOME/argv, original-byte/mtime preservation, export/tool changes, offline sandbox policy, encoded special-character paths and browser failure/reuse without re-export. Controller/worker tests bind the selected observed instance/pod/Pi seat without connecting operation routing, preserve drafts and reject unowned artifacts. The real browser control fixture performs only simulated export/reopen receipts; the Native topology controller has separate explicit-action/YAML/staleness coverage.
