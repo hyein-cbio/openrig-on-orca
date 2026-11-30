@@ -157,7 +157,7 @@ sandbox: try {
   }
   // Use the explicitly launched desktop for this mode; don't ask the CLI to launch a second app.
   const opened = testDesktop ? await until(async () => {
-    testDesktop.port()
+    testDesktop.assertRunning()
     const status = await orca(['status'])
     assert.equal(status.result.app.pid, testDesktop.pid, 'The CLI must target the launched Live Pi desktop')
     assert.equal(status.result.runtime.state, 'ready')

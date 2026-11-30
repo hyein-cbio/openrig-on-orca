@@ -180,14 +180,14 @@ OPENRIG_TEST_RIG=/absolute/path/to/node_modules/.bin/rig \
 node scripts/sandbox.mjs --pi-live-reconnect --approve-plugin --output ci-results/pi-live-reconnect
 ```
 
-This mode launches a fresh Orca profile with an ephemeral loopback DevTools connection, uses the installed plugin's HTML guest and worker bridge, and starts a private no-kernel OpenRig daemon. It seeds a stopped Pi seat in the real OpenRig SQLite schema plus synthetic managed JSONL files. A private CLI wrapper forwards read-only roster/version requests to OpenRig and writes one marker for the exact reviewed launch command. The Orca worker still creates and reveals the real result PTY through its normal path. Pi, provider credentials, and model calls are unnecessary. The visibility case applies CSS hiding to the mounted guest when the confirmation is dispatched, then restores it. This controls the hide-before-receipt ordering independently of each desktop's sidebar behavior.
+This mode launches a fresh Orca profile and controls it through inherited anonymous DevTools pipes, with no TCP debugger. It uses the installed plugin's HTML guest and worker bridge and starts a private no-kernel OpenRig daemon. It seeds a stopped Pi seat in the real OpenRig SQLite schema plus synthetic managed JSONL files. A private CLI wrapper forwards read-only roster/version requests to OpenRig and writes one marker for the exact reviewed launch command. The Orca worker still creates and reveals the real result PTY through its normal path. Pi, provider credentials, and model calls are unnecessary. The visibility case applies CSS hiding to the mounted guest when the confirmation is dispatched, then restores it. This controls the hide-before-receipt ordering independently of each desktop's sidebar behavior.
 
 Success requires exit code 0, `cleanup-complete`, and all four entries in `report.json`:
 
 | Check | Evidence |
 | --- | --- |
 | `pi-live-review-keeps-follow` | While the same seat's review is open and awaiting consent, a new JSONL row renders under the original follow ID, without a stop or another start. |
-| `pi-live-hidden-result` | Orca confirms one result-terminal navigation and the PTY renders the fixture marker. Hiding the guest clears the rows and stops the old follow. |
+| `pi-live-hidden-result` | Orca confirms one result-terminal navigation and the PTY renders the fixture marker. Hiding the guest clears the rows, and the worker returns `stopped: true` for the original follow before any resume. |
 | `pi-live-explicit-resume` | The hidden and restored Dashboard stays idle across a poll interval. **Verify and resume** opens one fresh follow with the same instance, pod, seat and canonical session, then renders the rows once. |
 | `pi-live-sqlite-identity` | Follow excludes a newer sibling file. Changing only the runner sidecar clears the log and waits. After the exact SQLite resume token is updated, the same follow renders only the matching replacement file. |
 

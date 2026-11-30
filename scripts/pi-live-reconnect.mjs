@@ -13,74 +13,96 @@ const plugin = 'local.openrig-for-orca'
 const guestSelector = '[data-plugin-panel-surface] webview[title="OpenRig for Orca"]'
 
 export function launchTestDesktop(executable, env) {
-  // Only this disposable desktop advertises a debugging endpoint, on an ephemeral loopback port.
-  const desktop = spawn(executable, [`--user-data-dir=${env.ORCA_USER_DATA_PATH}`, '--remote-debugging-address=127.0.0.1',
-    '--remote-debugging-port=0', '--password-store=basic', '--use-mock-keychain'], { env, stdio: ['ignore', 'ignore', 'pipe'] })
-  let failure, port, tail = ''
+  // Chromium reads fd 3 and writes fd 4. Neither pipe is addressable by another local user.
+  const desktop = spawn(executable, [`--user-data-dir=${env.ORCA_USER_DATA_PATH}`, '--remote-debugging-pipe',
+    '--password-store=basic', '--use-mock-keychain'], { env, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+  const cdp = desktop.stdio[3] && desktop.stdio[4] ? devToolsPipe(desktop.stdio[3], desktop.stdio[4]) : null
+  let failure
   desktop.on('error', error => { failure = error })
-  desktop.stderr.setEncoding('utf8').on('data', chunk => {
-    tail = (tail + chunk).slice(-8192)
-    const match = tail.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\//)
-    if (match) port = Number(match[1])
-  })
+  const assertRunning = () => {
+    if (failure) throw failure
+    assert.equal(desktop.exitCode, null, 'The disposable Orca desktop exited before the test. Check the display and app executable.')
+    assert.equal(desktop.signalCode, null, 'The disposable Orca desktop was terminated')
+  }
   return {
     pid: desktop.pid,
-    port() {
-      if (failure) throw failure
-      assert.equal(desktop.exitCode, null, 'The disposable Orca desktop exited before the test. Check the display and app executable.')
-      assert.equal(desktop.signalCode, null, 'The disposable Orca desktop was terminated')
-      assert.ok(port, 'The disposable Orca desktop has not published its CDP endpoint')
-      return port
+    assertRunning,
+    connectPanel: () => {
+      assertRunning()
+      assert.ok(cdp, 'Could not create private Orca DevTools pipes')
+      return connectPanel(cdp)
     },
     async close() {
-      if (!desktop.pid || desktop.exitCode !== null || desktop.signalCode !== null) return
       const controller = new AbortController()
       try {
+        if (!desktop.pid || desktop.exitCode !== null || desktop.signalCode !== null) return
         const exited = once(desktop, 'exit', { signal: controller.signal })
         desktop.kill('SIGTERM')
         if (await Promise.race([exited.then(() => true), delay(3000, false, { ref: false })])) return
         desktop.kill('SIGKILL')
         await Promise.race([exited, delay(5000, undefined, { ref: false }).then(() => { throw new Error('The disposable Orca desktop did not exit') })])
-      } finally { controller.abort() }
+      } finally { controller.abort(); cdp?.close() }
     }
   }
 }
 
-async function connectPanel(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })
-  assert.ok(response.ok, 'Could not list disposable Orca renderer targets')
-  const pages = (await response.json()).filter(target => target.type === 'page' && /^file:/.test(target.url))
-  assert.equal(pages.length, 1, 'Expected one Orca desktop renderer target')
-  const endpoint = new URL(pages[0].webSocketDebuggerUrl)
-  assert.equal(endpoint.origin, `ws://127.0.0.1:${port}`)
-  const socket = new WebSocket(endpoint)
-  try { await once(socket, 'open', { signal: AbortSignal.timeout(3000) }) }
-  catch (error) { socket.close(); throw error }
-  let sequence = 0
+function devToolsPipe(input, output) {
+  let sequence = 0, pending = '', failure
   const calls = new Map()
-  const rejectPending = () => {
-    for (const call of calls.values()) call.reject(new Error('Orca renderer CDP connection closed'))
+  const close = () => {
+    failure ||= new Error('Orca DevTools pipe closed')
+    for (const call of calls.values()) call.reject(failure)
+    input.destroy(); output.destroy()
   }
-  socket.addEventListener('close', rejectPending)
-  socket.addEventListener('error', rejectPending)
-  socket.addEventListener('message', ({ data }) => {
-    const message = JSON.parse(data), call = calls.get(message.id)
-    if (!call) return
-    if (message.error || message.result.exceptionDetails) {
-      call.reject(new Error(message.error?.message || message.result.exceptionDetails.exception?.description || 'Orca renderer evaluation failed'))
-    } else call.resolve(message.result.result.value)
+  for (const stream of [input, output]) {
+    stream.on('error', close)
+    stream.on('close', close)
+  }
+  output.setEncoding('utf8').on('data', chunk => {
+    pending += chunk
+    let delimiter
+    try {
+      while ((delimiter = pending.indexOf('\0')) !== -1) {
+        assert.ok(delimiter <= 1024 * 1024, 'Orca DevTools reply exceeds the test limit')
+        const message = JSON.parse(pending.slice(0, delimiter))
+        pending = pending.slice(delimiter + 1)
+        const call = calls.get(message.id)
+        if (!call) continue
+        if (message.error) call.reject(new Error(message.error.message))
+        else call.resolve(message.result)
+      }
+      assert.ok(pending.length <= 1024 * 1024, 'Orca DevTools reply exceeds the test limit')
+    } catch (error) { failure = error; close() }
   })
   return {
-    async evaluate(expression) {
-      assert.equal(socket.readyState, WebSocket.OPEN)
+    async request(method, params = {}, sessionId) {
+      if (failure) throw failure
       const id = ++sequence
-      return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Orca renderer evaluation timed out')), 5000)
-        calls.set(id, { resolve, reject, timeout })
-        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
-      }).finally(() => { clearTimeout(calls.get(id)?.timeout); calls.delete(id) })
+      let timeout
+      try {
+        return await new Promise((resolve, reject) => {
+          calls.set(id, { resolve, reject })
+          timeout = setTimeout(() => reject(new Error(`Orca DevTools timed out: ${method}`)), 5000)
+          input.write(JSON.stringify({ id, method, params, sessionId }) + '\0')
+        })
+      } finally { clearTimeout(timeout); calls.delete(id) }
     },
-    close: () => socket.close()
+    close
+  }
+}
+
+async function connectPanel(cdp) {
+  const { targetInfos } = await cdp.request('Target.getTargets')
+  const pages = targetInfos.filter(target => target.type === 'page' && /^file:/.test(target.url))
+  assert.equal(pages.length, 1, 'Expected one Orca desktop renderer target')
+  const { sessionId } = await cdp.request('Target.attachToTarget', { targetId: pages[0].targetId, flatten: true })
+  return {
+    async evaluate(expression) {
+      const reply = await cdp.request('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
+      if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || 'Orca renderer evaluation failed')
+      return reply.result.value
+    },
+    close: () => cdp.request('Target.detachFromTarget', { sessionId }).catch(() => {})
   }
 }
 
@@ -195,7 +217,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
   const expectedScope = { source: 'configured', instanceKey: inventory.connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session }
 
   await orca(['plugin', 'open', plugin, '--panel', 'openrig'])
-  const desktop = await until(() => connectPanel(testDesktop.port()))
+  const desktop = await until(() => testDesktop.connectPanel())
   const host = code => desktop.evaluate(`(async () => { const guest = document.querySelector(${JSON.stringify(guestSelector)}); ${code} })()`)
   const panel = code => host(`return guest?.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)})`)
   const snapshot = () => panel(`return (${readLivePiPanel})(document)`)
@@ -206,17 +228,33 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true`), true, `Cannot select ${selector}`)
   const enabled = selector => until(async () => assert.equal(await panel(`const control = document.querySelector(${JSON.stringify(selector)}); return Boolean(control && !control.disabled && !control.hidden)`), true, `Waiting for ${selector}`))
   const calls = () => host('return guest.livePiProbe.calls')
+  const expectStopped = async ids => {
+    assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), ids)
+    assert.deepEqual(await host('return guest.livePiProbe.stopReplies'), ids.map(id => ({ id, stopped: true })),
+      'The worker must acknowledge releasing each original Live Pi lease')
+  }
   const expectRows = rows => until(async () => assert.deepEqual((await snapshot()).rows, rows))
   const liveButton = '#live-seats [data-live-seat]', reviewButton = '#seat-start-list [data-operation="launch-seat"]'
   try {
     await enabled('#pod-instance-source')
-    // Observe the host's existing guest messages. Neither the request bridge nor responses are replaced.
-    await host(`guest.livePiProbe = { calls: [], hideOnExecute: false };
+    // Observe real requests and correlate only stop replies before forwarding them unchanged.
+    await host(`const probe = guest.livePiProbe = { calls: [], stopReplies: [], hideOnExecute: false };
+      const pendingStops = new Map();
+      const send = guest.send.bind(guest);
+      guest.send = (channel, ...args) => {
+        const message = args[0];
+        if (message?.kind === 'res' && pendingStops.has(message.id)) {
+          probe.stopReplies.push({ id: pendingStops.get(message.id), stopped: message.result?.output?.stopped === true });
+          pendingStops.delete(message.id);
+        }
+        return send(channel, ...args);
+      };
       guest.addEventListener('ipc-message', ({ args }) => {
         const message = args?.[0], params = message?.params;
         if (message?.kind !== 'req' || message.method !== 'plugin.request' || typeof params?.name !== 'string') return;
-        if (params.name.startsWith('pi-live.') || params.name.startsWith('setup.')) guest.livePiProbe.calls.push(params);
-        if (params.name === 'setup.execute' && guest.livePiProbe.hideOnExecute) guest.style.display = 'none';
+        if (params.name.startsWith('pi-live.') || params.name.startsWith('setup.')) probe.calls.push(params);
+        if (params.name === 'pi-live.stop') pendingStops.set(message.id, params.input.id);
+        if (params.name === 'setup.execute' && probe.hideOnExecute) guest.style.display = 'none';
       }); return true`)
     await select('#pod-instance-source', 'configured')
     await enabled('#go-dashboard'); await click('#go-dashboard')
@@ -252,7 +290,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
       const live = await snapshot()
       assert.equal(live.paused, true)
       assert.deepEqual(live.rows, [])
-      assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), [follow])
+      await expectStopped([follow])
     })
     const terminalId = await until(async () => {
       const receipt = await panel(`return document.getElementById('plugin-receipt').hidden ? '' : document.getElementById('receipt-summary').textContent`)
@@ -268,7 +306,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     assert.equal(executions.length, 1)
     assert.deepEqual(executions[0].input, { planId: executions[0].input.planId, workspaceId: workspace.id, acceptStartupRisk: true })
     assert.ok(executions[0].input.planId)
-    check('pi-live-hidden-result', 'The real worker opened and revealed one result terminal. A controlled CSS hide of the mounted Dashboard cleared rows and stopped the original follow')
+    check('pi-live-hidden-result', 'The real worker opened and revealed one result terminal. Hiding cleared the rows and the worker acknowledged release of the original follow before resume')
 
     const pausedCalls = await calls()
     await fixture.append(fixture.marker.hidden)
@@ -308,9 +346,9 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     assert.equal(identityReads.every(call => call.input.id === resumed), true)
     check('pi-live-sqlite-identity', 'The worker ignored a newer sibling, waited on a runner/SQLite mismatch, then read only the newly committed file for the same SQLite node and session')
     await click('#pi-live-close')
-    await until(async () => assert.deepEqual((await calls()).filter(call => call.name === 'pi-live.stop').map(call => call.input.id), [follow, resumed]))
+    await until(() => expectStopped([follow, resumed]))
     await orca(['terminal', 'close', '--terminal', terminalId])
   } finally {
-    desktop.close()
+    await desktop.close()
   }
 }
