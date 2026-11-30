@@ -63,6 +63,17 @@ export function projectTopology(topology, rootKey = null) {
       hubs: nodes.filter(node => node.hubChildren && node.key !== root?.key).map(node => node.key) } }
 }
 
+// The toolbar already shows scope and counts. Only exceptions need a caption.
+export function topologyViewCaption({ view, source, relationsStatus }) {
+  return [
+    view.hiddenNodes && `${view.hiddenNodes} nodes beyond hubs`,
+    view.outsideNodes && `${view.outsideNodes} outside scope`,
+    view.boundaryEdges && `${view.boundaryEdges} boundary links omitted`,
+    view.rootReturnEdges && `${view.rootReturnEdges} return ${view.rootReturnEdges === 1 ? 'link' : 'links'} omitted`,
+    source === 'inventory' && relationsStatus !== 'complete' && `Relationship observation: ${relationsStatus}`
+  ].filter(Boolean).join(' · ')
+}
+
 export function topologyViewSummary(projection) {
   const { view, nodes, edges } = projection
   const observation = projection.source === 'inventory' ? ` Relationship observation: ${projection.relationsStatus}.` : ''

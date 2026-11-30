@@ -188,7 +188,7 @@ Controller cases preserve message draft/recipient/pod across all three tabs, inv
 
 ## Prominent seat-start controls
 
-Browser controller fixtures select a pod at 274px in dark mode and verify that a highlighted per-seat start section precedes reports and the DAG, with the actual result-workspace picker moved into it. Mismatched operation routing and missing workspace keep buttons disabled with visible prerequisites. A supported stopped Pi fixture receives one primary review button; an unsupported custom runtime gets an explanation instead. Clicking the button produces the exact instance/pod/seat-scoped review, with startup-risk consent still unchecked and confirmation disabled. The fixture bridge never executes a startup or config mutation; real agent launches are not part of this UI check. Existing worker requery/no-op/consent guards remain unchanged.
+Browser controller fixtures select a pod at 274px in dark mode and verify that the highlighted per-seat start section appears below the diagram and Live Pi, before reports, and contains the result-workspace picker. Mismatched operation routing and missing workspace keep buttons disabled with visible prerequisites. A supported stopped Pi fixture receives one primary review button; an unsupported custom runtime gets an explanation instead. Clicking the button produces the exact instance/pod/seat-scoped review, with startup-risk consent still unchecked and confirmation disabled. The fixture bridge never executes a startup or config mutation; real agent launches are not part of this UI check. Existing worker requery/no-op/consent guards remain unchanged.
 
 ## Standalone TUI view
 

@@ -2,7 +2,7 @@ import mermaid from './mermaid/mermaid.esm.min.mjs'
 import DOMPurify from 'dompurify'
 import { reportPrefix } from './report-preview.mjs'
 import { topologyForPod } from './pods.mjs'
-import { projectTopology, topologyViewSummary, createTopologyNavigation } from './topology-view.mjs'
+import { projectTopology, topologyViewCaption, topologyViewSummary, createTopologyNavigation } from './topology-view.mjs'
 import { parseTopology, topologyMermaid, topologyNodeId, SAMPLE_TOPOLOGY, TOPOLOGY_LIMITS } from './topology.mjs'
 
 const $ = id => document.getElementById(id)
@@ -83,7 +83,7 @@ function updateNavigation(projection) {
   $('topology-main').hidden = !focused; $('topology-back').hidden = navigation.path.length < 2
   $('topology-main').disabled = dirty; $('topology-back').disabled = dirty
   $('topology-path').textContent = ['Main', ...navigation.path.map(key => model.nodes.find(node => node.key === key)?.id || 'Missing hub')].join(' → ')
-  $('topology-view-summary').textContent = `${navigationMessage}${topologyViewSummary(projection)}`
+  $('topology-view-summary').textContent = `${navigationMessage}${topologyViewCaption(projection)}`.trim()
   $('direction').disabled = focused; $('direction').hidden = focused; $('topology-direction').hidden = !focused
 }
 function adoptNativeTheme() {

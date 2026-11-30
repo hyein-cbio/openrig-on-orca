@@ -115,12 +115,12 @@ for (const [initial, latest] of [['complete', 'partial'], ['partial', 'complete'
     try {
       f.observe({ status: latest, notes: ['Latest relationship observation'], stamp: 61000 })
       assert.equal(f.svg, oldSvg, 'The completeness-only refresh must use the no-redraw fast path')
-      assert.match(f.element('topology-view-summary').textContent, new RegExp(`Relationship observation: ${latest}`))
+      assert.equal(f.element('topology-view-summary').textContent.includes('Relationship observation:'), latest !== 'complete')
       assert.match(f.svg.querySelector('desc').textContent, new RegExp(`Relationship observation: ${latest}`))
     } finally { paused.release(); await f.flush() }
     assert.notEqual(f.svg, oldSvg, 'The paused redraw must complete, not just retain the fast-path SVG')
     assert.equal(f.renderCalls.length, 2, 'Metadata-only updates should not require another layout render')
-    assert.match(f.element('topology-view-summary').textContent, new RegExp(`Relationship observation: ${latest}`))
+    assert.equal(f.element('topology-view-summary').textContent.includes('Relationship observation:'), latest !== 'complete')
     assert.match(f.svg.querySelector('desc').textContent, new RegExp(`Relationship observation: ${latest}`))
     assert.match(f.element('warnings').textContent, /Latest relationship observation/)
     assert.match(f.element('notice').textContent, new RegExp(`Relationships: ${latest}`))
