@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { stageIntelDmg } from '../ci/intel/dmg-cache.mjs'
@@ -71,4 +71,89 @@ test('an unsafe cache directory does not prevent downloading the pinned asset', 
   assert.equal(result.cache, 'unavailable')
   assert.deepEqual(await readdir(outside), [])
   assert.equal(await readFile(f.first, 'utf8'), contents)
+})
+
+test('disabled, relative, root, file and group-writable cache paths fall back cleanly to download', async t => {
+  const f = await fixture(t)
+  const disabled = await stageIntelDmg(f.first, { sha256, download: () => f.download(f.first) })
+  assert.equal(disabled.cache, 'disabled')
+  assert.equal(await readFile(f.first, 'utf8'), contents)
+
+  const fileAsCache = path.join(f.root, 'not-a-dir')
+  await writeFile(fileAsCache, 'occupied')
+  const groupWritable = path.join(f.root, 'group-writable')
+  await mkdir(groupWritable, { mode: 0o775 })
+  await chmod(groupWritable, 0o775)
+
+  for (const [index, badDir] of ['relative/cache', path.parse(f.root).root, fileAsCache, groupWritable].entries()) {
+    const target = path.join(f.root, `fallback-${index}.dmg`), notices = []
+    const result = await stageIntelDmg(target, {
+      cacheDirectory: badDir,
+      sha256,
+      onCache: note => notices.push(note),
+      download: () => f.download(target)
+    })
+    assert.equal(result.cache, 'unavailable')
+    assert.match(notices[0], /unavailable/)
+    assert.equal(await readFile(target, 'utf8'), contents)
+  }
+  assert.deepEqual(await readdir(groupWritable), [])
+})
+
+test('invalid cache digests are rejected before downloading; empty or directory cache entries are invalidated', async t => {
+  const f = await fixture(t)
+  for (const badDigest of ['../escape', 'A'.repeat(64), 'deadbeef', '']) {
+    await assert.rejects(stageIntelDmg(f.first, {
+      cacheDirectory: f.cacheDirectory,
+      sha256: badDigest,
+      download: async () => assert.fail('invalid digest must fail before downloading')
+    }), /Invalid Intel Orca cache digest/)
+  }
+
+  await mkdir(f.cacheDirectory, { recursive: true })
+  await writeFile(path.join(f.cacheDirectory, key), '')
+  const zeroByte = await stageIntelDmg(f.first, { ...f, sha256, download: () => f.download(f.first) })
+  assert.equal(zeroByte.cache, 'invalid')
+  assert.equal(await readFile(path.join(f.cacheDirectory, key), 'utf8'), contents)
+
+  await rm(path.join(f.cacheDirectory, key))
+  await mkdir(path.join(f.cacheDirectory, key))
+  const dirEntry = await stageIntelDmg(f.second, { ...f, sha256, download: () => f.download(f.second) })
+  assert.equal(dirEntry.cache, 'invalid')
+  assert.equal(await readFile(f.second, 'utf8'), contents)
+})
+
+test('a cache hit also prunes obsolete Intel keys and stale partial files; cache write failure stays non-fatal', async t => {
+  const f = await fixture(t), notices = []
+  const stale = '.openrig-intel-dmg-00000000-0000-0000-0000-000000000003.part'
+  const fresh = '.openrig-intel-dmg-00000000-0000-0000-0000-000000000004.part'
+  await mkdir(f.cacheDirectory, { mode: 0o700 })
+  await writeFile(path.join(f.cacheDirectory, key), contents)
+  await writeFile(path.join(f.cacheDirectory, olderKey), 'stale dmg')
+  await writeFile(path.join(f.cacheDirectory, stale), 'abandoned part')
+  await writeFile(path.join(f.cacheDirectory, fresh), 'recent part')
+  await utimes(path.join(f.cacheDirectory, stale), new Date(0), new Date(0))
+
+  const hit = await stageIntelDmg(f.first, {
+    ...f, sha256, onCache: note => notices.push(note),
+    download: async () => assert.fail('cache hit must not download')
+  })
+  assert.equal(hit.cache, 'hit')
+  assert.match(notices[0], /hit; SHA-256 verified/)
+  for (const removed of [olderKey, stale]) await assert.rejects(lstat(path.join(f.cacheDirectory, removed)), { code: 'ENOENT' })
+  assert.equal(await readFile(path.join(f.cacheDirectory, fresh), 'utf8'), 'recent part')
+
+  const readOnlyCache = path.join(f.root, 'ro-cache'), writeNotices = []
+  await mkdir(readOnlyCache, { mode: 0o700 })
+  await chmod(readOnlyCache, 0o500)
+  t.after(() => chmod(readOnlyCache, 0o700).catch(() => {}))
+  const downloaded = await stageIntelDmg(f.second, {
+    cacheDirectory: readOnlyCache,
+    sha256,
+    onCache: note => writeNotices.push(note),
+    download: () => f.download(f.second)
+  })
+  assert.equal(downloaded.cache, 'miss')
+  assert.equal(await readFile(f.second, 'utf8'), contents)
+  assert.ok(writeNotices.some(note => note.includes('write failed')))
 })

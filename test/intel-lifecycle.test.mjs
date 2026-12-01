@@ -169,3 +169,84 @@ test('download removal requires a current explicit successful cleanup receipt, n
     assert.match(source, /retained-unverified-sandbox/)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
+
+test('cancellation wrapper enforces maxBuffer, spawn errors, non-zero exits and binary encoding', async () => {
+  const lifetime = createHarnessCancellation({ processTarget: new EventEmitter(), graceMs: 20 })
+  try {
+    await assert.rejects(
+      lifetime.execute(process.execPath, ['-e', 'process.stdout.write("x".repeat(4096))'], { maxBuffer: 64 }),
+      { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }
+    )
+
+    await assert.rejects(
+      lifetime.execute('/nonexistent/intel-harness-binary-fixture', []),
+      { code: 'ENOENT' }
+    )
+
+    await assert.rejects(
+      lifetime.execute(process.execPath, ['-e', 'process.stdout.write("out");process.stderr.write("err");process.exit(7)']),
+      error => {
+        assert.equal(error.code, 7)
+        assert.equal(error.stdout, 'out')
+        assert.equal(error.stderr, 'err')
+        return true
+      }
+    )
+
+    const binary = await lifetime.execute(process.execPath, ['-e', 'process.stdout.write(Buffer.from([0,1,2,255]))'], { encoding: null })
+    assert.equal(Buffer.isBuffer(binary.stdout), true)
+    assert.equal(Buffer.isBuffer(binary.stderr), true)
+    assert.deepEqual([...binary.stdout], [0, 1, 2, 255])
+
+    await lifetime.beginCleanup()
+    await lifetime.finishCleanup()
+  } finally { lifetime.dispose() }
+})
+
+test('per-command AbortSignal aborts only that command; SIGHUP cancels normal work until cleanup starts', async () => {
+  const target = new EventEmitter()
+  const lifetime = createHarnessCancellation({ processTarget: target, graceMs: 20 })
+  try {
+    const commandAbort = new AbortController()
+    const pending = lifetime.execute(process.execPath, ['-e', 'setInterval(()=>{},50)'], { signal: commandAbort.signal })
+    setTimeout(() => commandAbort.abort(new Error('single command cancelled')), 50)
+    await assert.rejects(pending, { name: 'AbortError' })
+    assert.equal(lifetime.signal, undefined)
+
+    const ok = await lifetime.execute(process.execPath, ['-e', 'console.log("still active")'])
+    assert.equal(ok.stdout.trim(), 'still active')
+
+    target.emit('SIGHUP')
+    assert.equal(lifetime.signal, 'SIGHUP')
+    assert.throws(() => lifetime.throwIfCancelled(), /Intel live test cancelled: SIGHUP/)
+
+    await lifetime.beginCleanup()
+    assert.doesNotThrow(() => lifetime.throwIfCancelled())
+
+    const cleanupAbort = new AbortController()
+    const cleanupPending = lifetime.execute(process.execPath, ['-e', 'setInterval(()=>{},50)'], { signal: cleanupAbort.signal })
+    setTimeout(() => cleanupAbort.abort(new Error('cleanup probe aborted')), 50)
+    await assert.rejects(cleanupPending, { name: 'AbortError' })
+    await lifetime.finishCleanup()
+  } finally { lifetime.dispose() }
+})
+
+test('sandboxCleanupVerified rejects malformed receipts and cleanupIntelStaging handles already-absent paths', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'intel-receipt-edge-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  for (const invalid of [
+    { cleanup: { completed: true } },
+    { cleanup: { completed: true }, warnings: 'none' },
+    { cleanup: null, warnings: [] },
+    { cleanup: { completed: 'true' }, warnings: [] }
+  ]) {
+    await writeFile(path.join(directory, 'report.json'), JSON.stringify(invalid))
+    assert.equal(await sandboxCleanupVerified(directory), false)
+  }
+
+  const summary = { suite: 'orca', steps: [], exitCode: 0 }
+  await cleanupIntelStaging(path.join(directory, 'does-not-exist'), summary)
+  assert.equal(summary.exitCode, 0)
+  assert.equal(summary.stagingCleanup, 'complete')
+  assert.equal(summary.steps.at(-1).ok, true)
+})

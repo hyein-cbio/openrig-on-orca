@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { cancelChild, dispatchIntel, githubApi, validateRequest, QUEUE_MS, EXECUTION_MS, JOB, WORKER, WORKER_NAME } from '../ci/intel/github-dispatch.mjs'
+const exec = promisify(execFile)
+const dispatchScript = fileURLToPath(new URL('../ci/intel/github-dispatch.mjs', import.meta.url))
 
 const request = { repo: 'owner/project', ref: 'refs/heads/main', sha: 'a'.repeat(40), requestId: '100-1', parentId: '100' }
 const requiredLabels = ['self-hosted', 'macOS', 'X64', 'intel-mac-lab']
@@ -176,4 +183,167 @@ test('manual workflows keep Intel lab permissions isolated and include a hosted 
   assert.doesNotMatch(worker, /actions: write|secrets\./)
   assert.match(worker, /ref: \$\{\{ inputs.source_sha \}\}/)
   assert.match(worker, /ci\/intel\/run-ci.mjs --suite orca/)
+})
+
+test('validateRequest accepts tags and rejects traversal segments, control characters, uppercase SHAs and invalid deadlines', async () => {
+  assert.doesNotThrow(() => validateRequest({ ...request, ref: 'refs/tags/v1.4.258' }))
+  for (const bad of [
+    { repo: './project' },
+    { repo: 'owner/..' },
+    { repo: 'owner only' },
+    { ref: 'refs/heads/main\n' },
+    { ref: 'refs/heads/main\0' },
+    { ref: 'refs/pull/1/head' },
+    { sha: 'A'.repeat(40) },
+    { parentId: 'abc' }
+  ]) {
+    assert.throws(() => validateRequest({ ...request, ...bad }), /Invalid/)
+  }
+
+  for (const deadlines of [{ queueMs: 0 }, { executionMs: -1 }, { pollMs: Number.NaN }, { queueMs: Infinity }]) {
+    const f = fixture()
+    await assert.rejects(dispatchIntel(request, { ...f, ...deadlines }), /Invalid controller deadlines/)
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('dispatchIntel rejects unsafe child IDs, ambiguous jobs and unclaimed successful completions', async () => {
+  for (const badId of [Number(request.parentId), 0, -5, 1.5]) {
+    const calls = []
+    await assert.rejects(dispatchIntel(request, {
+      api: async (method, route, body) => { calls.push({ method, route, body }); return { workflow_run_id: badId } },
+      now: () => 0, delay: async () => {}
+    }), /no safe child ID/)
+    assert.equal(calls.length, 1)
+  }
+
+  for (const jobsPayload of [
+    { total_count: 2, jobs: [{ name: JOB, status: 'in_progress' }, { name: JOB, status: 'in_progress' }] },
+    { total_count: 101, jobs: [{ name: JOB, status: 'in_progress' }] }
+  ]) {
+    let cancelled = false
+    const calls = []
+    await assert.rejects(dispatchIntel(request, {
+      now: () => 0, delay: async () => {}, queueMs: 20, executionMs: 30, pollMs: 10,
+      api: async (method, route) => {
+        calls.push({ method, route })
+        if (route.endsWith('/dispatches')) return { workflow_run_id: 200 }
+        if (route.endsWith('/cancel')) { cancelled = true; return null }
+        if (route.includes('/jobs?')) return jobsPayload
+        return {
+          id: 200, event: 'workflow_dispatch', head_sha: request.sha,
+          path: '.github/workflows/' + WORKER, display_title: WORKER_NAME + ' ' + request.requestId,
+          status: cancelled ? 'completed' : 'in_progress', conclusion: cancelled ? 'cancelled' : null
+        }
+      }
+    }), /Worker job identity is ambiguous/)
+    assert.ok(calls.some(c => c.route.endsWith('/cancel')))
+  }
+
+  for (const unclaimedJob of [
+    null,
+    { name: JOB, status: 'completed', conclusion: 'skipped', runner_id: 7, runner_name: 'lab-runner', labels: requiredLabels },
+    { name: JOB, status: 'completed', conclusion: 'success', runner_id: 0, runner_name: '', labels: requiredLabels }
+  ]) {
+    const calls = []
+    await assert.rejects(dispatchIntel(request, {
+      now: () => 0, delay: async () => {}, queueMs: 20, executionMs: 30, pollMs: 10,
+      api: async (method, route) => {
+        calls.push({ method, route })
+        if (route.endsWith('/dispatches')) return { workflow_run_id: 200 }
+        if (route.includes('/jobs?')) return { total_count: unclaimedJob ? 1 : 0, jobs: unclaimedJob ? [unclaimedJob] : [] }
+        return {
+          id: 200, event: 'workflow_dispatch', head_sha: request.sha,
+          path: '.github/workflows/' + WORKER, display_title: WORKER_NAME + ' ' + request.requestId,
+          status: 'completed', conclusion: 'success'
+        }
+      }
+    }), /did not pass on the required labelled runner/)
+    assert.equal(calls.some(c => c.route.endsWith('/cancel')), false)
+  }
+})
+
+test('cancelChild skips already-completed runs, tolerates HTTP 409 conflicts and fails fast on non-404 or mismatched runs', async () => {
+  const completedCalls = []
+  await cancelChild(async (method, route) => {
+    completedCalls.push({ method, route })
+    return {
+      id: 200, event: 'workflow_dispatch', head_sha: request.sha,
+      path: '.github/workflows/' + WORKER, display_title: WORKER_NAME + ' ' + request.requestId,
+      status: 'completed', conclusion: 'cancelled'
+    }
+  }, { ...request, id: 200 }, { delay: async () => {} })
+  assert.equal(completedCalls.some(c => c.method === 'POST'), false)
+
+  let reads = 0
+  const conflictCalls = []
+  await cancelChild(async (method, route) => {
+    conflictCalls.push({ method, route })
+    if (method === 'POST') throw Object.assign(new Error('HTTP 409'), { status: 409 })
+    reads++
+    return {
+      id: 200, event: 'workflow_dispatch', head_sha: request.sha,
+      path: '.github/workflows/' + WORKER, display_title: WORKER_NAME + ' ' + request.requestId,
+      status: reads >= 5 ? 'completed' : 'in_progress', conclusion: reads >= 5 ? 'cancelled' : null
+    }
+  }, { ...request, id: 200 }, { delay: async () => {} })
+  assert.ok(conflictCalls.some(c => c.route.endsWith('/cancel')))
+  assert.ok(conflictCalls.some(c => c.route.endsWith('/force-cancel')))
+
+  let serverErrors = 0
+  await assert.rejects(cancelChild(async () => {
+    serverErrors++
+    throw Object.assign(new Error('HTTP 500'), { status: 500 })
+  }, { ...request, id: 200 }, { delay: async () => assert.fail('non-404 error must not sleep/retry') }), /HTTP 500/)
+  assert.equal(serverErrors, 1)
+
+  for (const badRun of [
+    { id: Number(request.parentId), event: 'workflow_dispatch' },
+    { id: 200, event: 'push' }
+  ]) {
+    await assert.rejects(cancelChild(async () => ({
+      ...badRun, head_sha: request.sha, path: '.github/workflows/' + WORKER,
+      display_title: WORKER_NAME + ' ' + request.requestId, status: 'in_progress'
+    }), { ...request, id: 200 }, { delay: async () => {} }), /identity\/source mismatch/)
+  }
+})
+
+test('githubApi handles 204 responses, GET without body and invalid repo names; CLI cleanup guards ownership', async t => {
+  assert.throws(() => githubApi('../bad', 'token'), /Invalid repository identity/)
+  let capturedGet
+  const api = githubApi(request.repo, 'token-fixture', async (url, options) => {
+    capturedGet = { url, options }
+    return new Response(null, { status: 204 })
+  })
+  assert.equal(await api('GET', '/actions/runs/200'), null)
+  assert.equal('body' in capturedGet.options, false)
+
+  const work = await mkdtemp(path.join(tmpdir(), 'intel-dispatch-cli-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  const env = {
+    PATH: process.env.PATH,
+    GITHUB_REPOSITORY: request.repo,
+    GITHUB_REF: request.ref,
+    GITHUB_SHA: request.sha,
+    GITHUB_RUN_ID: request.parentId,
+    GITHUB_RUN_ATTEMPT: '1',
+    GH_TOKEN: 'unused-token'
+  }
+
+  await assert.rejects(exec(process.execPath, [dispatchScript, '--unknown'], { cwd: work, env }), error => {
+    assert.match(String(error.stderr), /Only --cleanup is supported/)
+    return true
+  })
+
+  // Missing child.json during --cleanup is a clean no-op without any network request.
+  const noop = await exec(process.execPath, [dispatchScript, '--cleanup'], { cwd: work, env })
+  assert.equal(noop.stdout, '')
+
+  const stateDir = path.join(work, 'ci-results', 'intel-dispatch')
+  await mkdir(stateDir, { recursive: true })
+  await writeFile(path.join(stateDir, 'child.json'), JSON.stringify({ ...request, parentId: '999', id: 200 }))
+  await assert.rejects(exec(process.execPath, [dispatchScript, '--cleanup'], { cwd: work, env }), error => {
+    assert.match(String(error.stderr), /Unowned child record; no cancellation attempted/)
+    return true
+  })
 })
