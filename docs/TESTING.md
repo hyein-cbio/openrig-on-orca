@@ -29,11 +29,11 @@ Current automated results:
 
 ## Real Orca integration tests
 
-Validation environment:
+Recorded validation environment:
 
 - macOS / Apple Silicon
 - Orca **1.4.258** / OpenRig **0.7.13**
-- Node **22.23.1** for local runs and **22.23.4** for CI-worker reproduction
+- Historical local run: Node **22.23.1**. The CI live matrix exercises **22.23.4**, **24.22.1**, **26.13.0**, **26.13.1**, and latest stable **26.x**. Each run requires the plugin to use that run's Node executable and pass a real SQLite query.
 - tmux **3.8**
 - Independent Orca profile, OpenRig instance, HOME, and loopback port
 - Coding agent `none`: no Claude/Codex login or model calls
@@ -42,7 +42,7 @@ Validation environment:
 node scripts/sandbox.mjs --install --approve-plugin --output ci-results/local-live
 ```
 
-First-install mode pins `rigPath` to the disposable sandbox's `data/runtime/node_modules/.bin/rig` before installation and keeps that same path afterward. Global or user-installed `rig` executables are not selected, even when present on PATH; Node, npm and tmux discovery is unchanged. A missing or broken private installation fails validation rather than falling back to a global rig.
+First-install mode pins `rigPath` to the disposable sandbox's `data/runtime/node_modules/.bin/rig` before installation and keeps that same path afterward. Global or user-installed `rig` executables are not selected, even when present on PATH. The harness also pins the Node binary to `process.execPath` and verifies the plugin used that exact binary and version. A missing or broken private installation fails validation rather than falling back to a global rig.
 
 Skip the download using an explicitly selected existing installation:
 
@@ -88,7 +88,7 @@ Actual captures: [light](images/example-window-light.png), [dark](images/example
 
 ## CircleCI validation boundaries
 
-The managed macOS four-job matrix (secret gate, two core jobs, and one live job) is implemented as described in [CI.md](CI.md).
+These results are from the original managed macOS four-job matrix (secret gate, two core jobs, and one live job). See [CI.md](CI.md#matrix) for the current Node/OpenRig matrix.
 
 - Node 22.23.4 core worker passed locally on macOS ARM64.
 - Node 24.22.1 core worker passed locally on macOS ARM64.

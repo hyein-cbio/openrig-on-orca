@@ -7,7 +7,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { intelConfig, intelHost, isIntelMac } from '../src/intel/runtime.mjs'
-import { configFrom, discover, environment, nodeSupported } from '../src/runtime.mjs'
+import { configFrom, discover, environment } from '../src/runtime.mjs'
 import { buildPlan } from '../src/plans.mjs'
 import { stagePlugin } from '../scripts/stage.mjs'
 import { stageIntelPlugin } from '../scripts/stage-intel.mjs'
@@ -133,7 +133,7 @@ test('Intel tmux preflight discovers user-local tools without relying on an inte
 test('Intel report strengthens only the additional validation path and rejects missing native evidence', () => {
   const report = { host: { platform: 'darwin', arch: 'x64' }, runtime: { nodeArch: 'x64', worker: { platform: 'darwin', arch: 'x64' }, sqlite: 'ready' },
     exitCode: 0, checks: [...LIVE_CHECKS, 'install-opened', 'first-install'].map(id => ({ id })),
-    versions: { node: 'v22.23.4', orca: ORCA.version }, visual: 'captured-seeded-profile' }
+    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.7.13' }, visual: 'captured-seeded-profile' }
   assertIntelReport(report, { install: true })
   for (const changed of [{ host: undefined }, { runtime: undefined }, { runtime: { ...report.runtime, nodeArch: 'arm64' } }, { runtime: { ...report.runtime, sqlite: 'failed' } }]) {
     assert.throws(() => assertIntelReport({ ...report, ...changed }))
@@ -183,14 +183,7 @@ test('Intel host detection, config defaults, tilde expansion and validation are 
   }
 })
 
-test('Intel macOS runtime policy supports Node 22/24 and resolves explicit, MacPorts and Intel Homebrew paths in order', async t => {
-  assert.equal(nodeSupported('v22.23.4', 'darwin', 'x64'), true)
-  assert.equal(nodeSupported('v24.22.1', 'darwin', 'x64'), true)
-  assert.equal(nodeSupported('v24.22.1', 'darwin', 'arm64'), false)
-  for (const version of ['v20.19.0', 'v23.5.0', 'v26.0.0', 'invalid']) {
-    assert.equal(nodeSupported(version, 'darwin', 'x64'), false)
-  }
-
+test('Intel macOS resolves explicit, MacPorts and Intel Homebrew paths and shares the Node version policy', async t => {
   const config = intelConfig({ extraPath: '/explicit/bin' }, 'darwin', 'x64')
   const segments = environment(config, { HOME: '/Users/intel', PATH: '/usr/bin:/bin' }).PATH.split(path.delimiter)
   assert.ok(segments.indexOf('/explicit/bin') < segments.indexOf('/opt/local/bin'))
@@ -215,14 +208,14 @@ test('Intel macOS runtime policy supports Node 22/24 and resolves explicit, MacP
   assert.equal(discovered.tools.port, portBin)
   assert.equal(discovered.nodes[0].compatible, true)
 
-  const arm64Rejected = await discover(intelConfig({ root: path.join(temp, 'data'), nodePath: nodeBin }, 'darwin', 'arm64'), {
+  const arm64 = await discover(intelConfig({ root: path.join(temp, 'data'), nodePath: nodeBin }, 'darwin', 'arm64'), {
     baseEnv: { HOME: temp, PATH: macports },
     platform: 'darwin',
     arch: 'arm64',
-    execute: async (_file, args) => ({ ok: true, stdout: args[0] === '-p' ? JSON.stringify({ version: 'v24.22.1', electron: false }) : '' })
+    execute: async (_file, args) => ({ ok: true, stdout: args[0] === '-p' ? JSON.stringify({ version: 'v26.14.0', electron: false }) : '' })
   })
-  assert.equal(arm64Rejected.tools.node, null)
-  assert.equal(arm64Rejected.nodes[0].compatible, false)
+  assert.equal(arm64.tools.node, nodeBin)
+  assert.equal(arm64.nodes[0].compatible, true)
 
   const workspace = { id: 'local-intel', path: temp, hostId: 'local' }
   const portOnly = { ...discovered, tools: { ...discovered.tools, brew: null, port: portBin, sudo: sudoBin } }
@@ -322,7 +315,7 @@ test('Intel report validation enforces native host, worker, SQLite, install chec
     runtime: { nodeArch: 'x64', worker: { platform: 'darwin', arch: 'x64' }, sqlite: 'ready' },
     exitCode: 0,
     checks: LIVE_CHECKS.map(id => ({ id })),
-    versions: { node: 'v22.23.4', orca: ORCA.version },
+    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.7.13' },
     visual: 'captured-seeded-profile'
   }
   assertIntelReport(base, { install: false })

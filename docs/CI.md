@@ -27,12 +27,16 @@ Following `~/orca/projects/dsh-session-cleanup/.circleci/config.yml` and its sha
 |---|---|---|---|
 | macos-secret-scan | Xcode 26.4.1 / m4pro.medium | 22.23.4 | Pinned Gitleaks history/candidate gate and location-only findings |
 | macos-core-node22 | Xcode 26.4.1 / m4pro.medium | 22.23.4 | Core regressions and shipping allowlist |
-| macos-core-node24 | Same | 24.22.1 | Core regressions, not a live OpenRig support claim |
-| macos-orca-live-node22 | Same | 22.23.4 | Independent core gate, Orca type/panel/worker checks, staging, first install and example lifecycle |
+| macos-core-node24 | Same | 24.22.1 | Core regressions and shipping allowlist |
+| macos-orca-live-node22 | Same | 22.23.4 | Core, Orca plugin checks, staging, private first install, SQLite, and example lifecycle |
+| macos-orca-live-node24 | Same | 24.22.1 | Same live checks |
+| macos-orca-live-node26-baseline | Same | 26.13.0 (first 26 LTS) | Same live checks |
+| macos-orca-live-node26-patch | Same | 26.13.1 | Same live checks |
+| macos-orca-live-node26-latest | Same | Rolling stable 26.x | Same live checks |
 
-Apple Silicon live OpenRig uses Node 22, matching the plugin's compatibility policy. Node 24 is never substituted for the live job. No self-hosted runner, model account, secret context, deployment or publication is configured.
+The pinned Node orb resolves `26` to the latest stable 26.x release (26.14.0 as of December 2026, per the [Node.js release index](https://nodejs.org/dist/index.json)). Fixed cells require the exact patch; the rolling cell refuses other majors, prereleases, and releases below 26.13.0. Each Node lane runs twice: `supported` exercises the plugin's private first install of OpenRig 0.7.13, and `latest` resolves the official npm `latest` tag to a stable exact version and installs it in a separate disposable prefix. Both run the live plugin checks and fail unless the reported Node and OpenRig versions match the cell. Frozen-bundle launch remains restricted to the supported OpenRig pin: other versions must validate the templates and prove that the frozen-launch review is refused before any archive is staged. No self-hosted runner, model account, secret context, deployment or publication is configured.
 
-The three core/live jobs require `macos-secret-scan` to pass. Gitleaks 8.24.3 is downloaded from its official release into a private temporary directory, verified against a pinned SHA-256, and removed afterward. Both reachable Git history and a private copy of current Git candidates are checked; untracked first-commit files are included, ignored dependency/profile trees are not copied, and force-tracked credential files are blocked. Raw scanner streams and reports are withheld and deleted. Only locations/rule IDs are uploaded. Failure to complete either scan is not a pass.
+All core and live jobs require `macos-secret-scan` to pass. Gitleaks 8.24.3 is downloaded from its official release into a private temporary directory, verified against a pinned SHA-256, and removed afterward. Both reachable Git history and a private copy of current Git candidates are checked; untracked first-commit files are included, ignored dependency/profile trees are not copied, and force-tracked credential files are blocked. Raw scanner streams and reports are withheld and deleted. Only locations/rule IDs are uploaded. Failure to complete either scan is not a pass.
 
 The config pins `circleci/node@7.2.1`. Only npm downloads are cached, keyed by macOS/ARM64/Node/lockfile. Profiles, accounts, app runtime state and native SQLite installations are not cached across jobs.
 
@@ -52,7 +56,7 @@ Readiness requires `tmux -V`, a detached session and a verified session name on 
 
 The first hosted live job installed tmux 3.8 successfully, but Homebrew returned exit 1 after `ca-certificates`/`openssl@4` post-install warnings, stopping the old one-line setup before any Orca tests. The replacement disables opportunistic Homebrew update/cleanup and accepts that ordinary exit 1 **only if the installed tmux passes every functional/cleanup check**. Other abnormal exits are not recovered; a nonzero status is disclosed rather than silently ignored. This validates tmux readiness, not the health of unrelated Homebrew packages.
 
-There is no provider CLI installation or login. The full job deliberately starts with a fresh plugin-managed OpenRig prefix and exercises its installer through an actual Orca terminal.
+There is no provider CLI installation or login. The supported OpenRig lane starts with a fresh managed prefix and exercises the plugin installer through an actual Orca terminal. The latest lane first installs the exact npm release for that job's Node and exercises the plugin's existing-installation path without changing the shipped package pin.
 
 ## Onboarding: no computer use required for the pinned release
 
@@ -72,7 +76,7 @@ It does not edit a running profile DB, grant TCC permissions, enable provider tr
 
 1. Plugin consent is for exactly the expected trusted-worker and three capabilities.
 2. The fresh private prefix does not yet contain a working OpenRig.
-3. Plugin install command downloads pinned OpenRig in an actual Orca terminal.
+3. The supported lane downloads pinned OpenRig via the plugin's install command in an actual Orca terminal; the latest lane uses its isolated, preinstalled npm release.
 4. Node/tmux and a real SQLite query work; provider remains `none`.
 5. The isolated daemon starts with no kernel or agent.
 6. The plugin itself creates its two-seat terminal-only example.
@@ -80,8 +84,8 @@ It does not edit a running profile DB, grant TCC permissions, enable provider tr
 8. Closing the views preserves the tmux seats.
 9. A separately confirmed Stop demo action stops that recorded team.
 10. Claude-only and Codex-only templates are created; real OpenRig validates both RigSpecs and all AgentSpecs. No model process is launched.
-11. Real OpenRig freezes both templates into integrity-checked bundles and generates declared-setting/uncertainty reviews. Mutating original role files does not change the archives.
-12. The frozen-bundle confirmation program previews and launches a separate two-seat terminal-only fixture, with the explicit uncertainty acknowledgment. No model runtime is used.
+11. On the supported pin, OpenRig freezes both templates into integrity-checked bundles and generates declared-setting/uncertainty reviews. Mutating original role files does not change the archives.
+12. On the supported pin, the frozen-bundle confirmation program launches a two-seat terminal-only fixture after acknowledgment. On other versions, the test verifies the explicit version refusal and that no archive was staged. No model runtime is used.
 13. Example Window renders in light/440 px and dark/320 px modes; a native walkthrough control is driven before capture.
 14. Test-owned teams, daemon, plugin, terminals, desktop and terminal host are cleaned up.
 
@@ -112,7 +116,7 @@ Node's built-in JUnit reporter can emit `<testcase>` directly inside `<testsuite
 
 The original `41aa1f4` hosted workflow reported all four jobs successful and completed the live workload, yet all three `store_test_results` steps failed on the built-in reporter's XML. CircleCI treats this reporting error as nonfatal to the job, which explains why an automatically generated failure prompt disagreed with green workflow/commit statuses. Check step outcomes as well as the overall workflow; neither view alone proves clean result ingestion.
 
-Both core jobs and the live job now preserve `test-reports/` as separate downloadable JUnit artifacts, in addition to submitting them as test results. This makes report-format failures inspectable without requiring access to the executor.
+Each core and live job preserves `test-reports/` as separate downloadable JUnit artifacts, in addition to submitting them as test results. This makes report-format failures inspectable without requiring access to the executor.
 
 Partial summaries and completed step logs are kept after failure. Exceptions outside command steps, including bootstrap/version/report validation, are recorded as failed JUnit cases while retaining the nonzero exit. Upload is limited to these generated report/log/image directories, never the temporary profile/HOME, account files, checkouts or environment dumps. The child environment is allowlisted; CI tokens, SSH agent, provider variables and inherited Orca identities are not forwarded. On developer machines with 1Password npm integration, npm commands retain that integration; the hosted jobs attach no credentials/context and need only public packages.
 
@@ -128,6 +132,13 @@ node ci/check-secrets.mjs --bootstrap
 node ci/run-ci.mjs --suite core --node-version 22.23.4
 node ci/run-ci.mjs --suite core --node-version 24.22.1
 node ci/run-ci.mjs --suite orca --node-version 22.23.4
+node ci/run-ci.mjs --suite orca --node-version 24.22.1
+node ci/run-ci.mjs --suite orca --node-version 26.13.0
+node ci/run-ci.mjs --suite orca --node-version 26.13.1
+# With the latest stable Node 26 selected:
+node ci/run-ci.mjs --suite orca --node-version 26
+# Test the current OpenRig release with the same Node cell:
+node ci/run-ci.mjs --suite orca --node-version 26 --rig-version latest
 ```
 
 For local reproduction with an already verified Orca installation, `--orca-cli /absolute/path/to/orca` skips the download but still requires version 1.4.258. Hosted config does not use that shortcut.
@@ -168,7 +179,7 @@ circleci project trigger list --project-id 7488aefc-b9ab-4810-a845-3fb1fb6a7575 
 circleci run list --project circleci/4b33f991-6901-4499-9855-5965f4396514/7488aefc-b9ab-4810-a845-3fb1fb6a7575 --branch main --json
 ```
 
-Check that a received run names the intended commit and actually creates the four macOS jobs. A project connection, an empty GitHub commit-status response, or a pipeline record without workflows is not a passing test result. No secret values are needed for these metadata-only diagnostics.
+Check that a received run names the intended commit and creates the secret gate, both core jobs, and all ten live jobs (five Node versions × two OpenRig targets). A project connection, an empty GitHub commit-status response, or a pipeline record without workflows is not a passing test result. No secret values are needed for these metadata-only diagnostics.
 
 ## Validation status
 

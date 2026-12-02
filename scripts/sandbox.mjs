@@ -197,12 +197,18 @@ sandbox: try {
     config = configFrom({ ...config, homePath: home })
     state = await request('config.save', config)
   }
-  rig = await rigInvocation(state.snapshot.tools.rig, state.snapshot.tools.node)
-  rigEnv = environment(config, env)
   assert.equal(state.snapshot.installed, true, JSON.stringify(state.snapshot.sqlite))
+  const selectedNode = state.snapshot.nodes.find(node => node.path === state.snapshot.tools.node && node.compatible)
+  assert.equal(selectedNode?.version, process.version, 'The plugin must use the exact Node version of this test')
+  assert.equal(await realpath(selectedNode.path), await realpath(process.execPath), 'The plugin must use the test Node binary')
+  report.versions.selectedNode = selectedNode.version
+  report.versions.openrig = state.snapshot.rigVersion.trim().split(/\s+/, 1)[0]
+  if (install) assert.equal(report.versions.openrig, OPENRIG_VERSION, 'The plugin installer must use the supported OpenRig pin')
+  rig = await rigInvocation(state.snapshot.tools.rig, selectedNode.path)
+  rigEnv = environment(config, env)
   assert.equal(state.snapshot.ready, false)
   assert.equal(state.snapshot.stage, 'installed-agent-deferred')
-  check('runtime-verified', 'Node + tmux + real SQLite verified; installation completes without agent/auth')
+  check('runtime-verified', `Plugin selected Node ${selectedNode.version}; tmux and a real SQLite query passed without agent/auth`)
   const workspace = state.workspaces.find(w => path.resolve(w.path) === path.resolve(project))
   assert.ok(workspace, 'The sandbox fixture workspace must be selected explicitly')
   await executePlan('start-daemon', workspace.id)
@@ -376,6 +382,7 @@ sandbox: try {
   })
   fixtureStarted = false
   check('example-stopped', 'Explicit plugin stop action stops only the recorded terminal demo')
+  const supportsFrozenLaunch = report.versions.openrig === OPENRIG_VERSION
   for (const provider of ['claude', 'codex']) {
     const template = await executePlan(`example-${provider}`, workspace.id)
     const directory = template.plan.example.directory
@@ -383,7 +390,12 @@ sandbox: try {
     await invoke(rig.file, [...rig.args, 'spec', 'validate', template.plan.example.specPath, '--json'], { env: rigEnv })
     for (const role of ['builder', 'reviewer']) await invoke(rig.file, [...rig.args, 'agent', 'validate', path.join(directory, 'agents', role, 'agent.yaml')], { env: rigEnv })
     assert.equal((await request('seats.list')).seats.some(s => s.rigName === template.plan.example.rigName), false)
-    const review = await prepareLaunchReview(template.plan.example.specPath, path.join(directory, 'project'), { ...config, provider }, state.snapshot, { baseEnv: env })
+    const prepare = () => prepareLaunchReview(template.plan.example.specPath, path.join(directory, 'project'), { ...config, provider }, state.snapshot, { baseEnv: env })
+    if (!supportsFrozenLaunch) {
+      await assert.rejects(prepare, { code: 'unsupported_launch_review' })
+      continue
+    }
+    const review = await prepare()
     assert.equal(review.display.seats.length, 2)
     assert.ok(review.display.seats.every(seat => seat.runtime === (provider === 'claude' ? 'claude-code' : 'codex')))
     assert.ok(review.display.unverified.length)
@@ -395,22 +407,27 @@ sandbox: try {
     assert.equal(inspected.integrityResult.passed, true)
     await writeFile(rolePath, original)
   }
-  check('frozen-launch-review', 'Real OpenRig froze both provider templates and displayed declarations/unknowns independently of mutable source files')
   check('templates-validated', 'Both single-provider RigSpecs and all AgentSpecs validated by real OpenRig; no real agent seats launched')
-  const frozen = exampleBundle('demo', randomUUID().replaceAll('-', '').slice(0, 12), path.join(root, 'frozen-fixture'))
-  await invoke('/bin/sh', ['-c', writeExampleCommand(process.execPath, frozen)])
-  const frozenReview = await prepareLaunchReview(frozen.specPath, frozen.project, config, state.snapshot, { baseEnv: env })
-  await stageLaunchProgram(frozenReview)
-  frozenFixture = frozen.rigName
-  const frozenOutput = await new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, [frozenReview.programPath], { env: rigEnv, timeout: 120000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout))
-    child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error) })
-    child.stdin.end('ACCEPT UNVERIFIED SETTINGS\nLAUNCH\n')
-  })
-  assert.match(frozenOutput, /FROZEN LAUNCH REVIEW/)
-  await until(async () => assert.equal((await request('seats.list')).seats.filter(seat => seat.rigName === frozenFixture && seat.status === 'running').length, 2))
-  await invoke(rig.file, [...rig.args, 'down', frozenFixture], { env: rigEnv }); frozenFixture = undefined
-  check('frozen-terminal-launch', 'The frozen-bundle confirmation program previewed and launched two real terminal-only seats; no model runtime was used')
+  if (supportsFrozenLaunch) {
+    check('frozen-launch-review', 'Real OpenRig froze both provider templates and displayed declarations/unknowns independently of mutable source files')
+    const frozen = exampleBundle('demo', randomUUID().replaceAll('-', '').slice(0, 12), path.join(root, 'frozen-fixture'))
+    await invoke('/bin/sh', ['-c', writeExampleCommand(process.execPath, frozen)])
+    const frozenReview = await prepareLaunchReview(frozen.specPath, frozen.project, config, state.snapshot, { baseEnv: env })
+    await stageLaunchProgram(frozenReview)
+    frozenFixture = frozen.rigName
+    const frozenOutput = await new Promise((resolve, reject) => {
+      const child = execFile(process.execPath, [frozenReview.programPath], { env: rigEnv, timeout: 120000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout))
+      child.stdin.on('error', error => { if (error.code !== 'EPIPE') reject(error) })
+      child.stdin.end('ACCEPT UNVERIFIED SETTINGS\nLAUNCH\n')
+    })
+    assert.match(frozenOutput, /FROZEN LAUNCH REVIEW/)
+    await until(async () => assert.equal((await request('seats.list')).seats.filter(seat => seat.rigName === frozenFixture && seat.status === 'running').length, 2))
+    await invoke(rig.file, [...rig.args, 'down', frozenFixture], { env: rigEnv }); frozenFixture = undefined
+    check('frozen-terminal-launch', 'The frozen-bundle confirmation program previewed and launched two real terminal-only seats; no model runtime was used')
+  } else {
+    await assert.rejects(lstat(path.join(config.root, 'launches')), { code: 'ENOENT' })
+    check('frozen-launch-version-guard', `OpenRig ${report.versions.openrig} validated both templates; frozen launch was refused before staging because it requires ${OPENRIG_VERSION}`)
+  }
   // Reuse only the sandbox-owned DB, now exposed as its effective HOME's default TUI source.
   const nativeHome = path.dirname(dbPath), priorDb = await stat(dbPath)
   const beforeRestart = (await request('seats.list')).seats.map(s => s.key).sort()

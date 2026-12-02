@@ -19,7 +19,7 @@ Non-goals: removing or making tmux optional, reimplementing agent SDKs, migratin
 
 ## 2. Dependency contract
 
-1. Node/npm: Prefer Node near the main agent and on the existing PATH. Reuse only compatible host runtimes. nvm is not required; do not source or edit shell startup files. Do not assume Electron's embedded runtime has the same ABI as ordinary Node. Provide installation guidance and executable overrides when compatible Node is missing.
+1. Node/npm: Accept ordinary Node.js 22 or later on supported hosts, with no architecture-specific version limits. Prefer Node near the main agent and on the existing PATH. Reject Electron's embedded runtime and verify OpenRig and SQLite with the selected Node. nvm is not required; do not source or edit shell startup files. Provide installation guidance and executable overrides when compatible Node is missing.
 2. OpenRig: Discover an existing compatible installation or download and install official `@openrig/cli@0.7.13` into a plugin-private prefix. Do not overwrite external installations or change global prefixes.
 3. tmux: Check PATH, standard locations, and explicit overrides, then verify execution with `-V`. If missing, prepare an installation through an existing OS package manager or provide official manual guidance. There is no tmux-free fallback backend.
 4. Agents: Offer Claude Code, Codex, both, or configure later. Do not install or authenticate unused providers. Reuse the selected CLI's authentication status and compatible existing configuration paths.
@@ -176,9 +176,9 @@ The worker rechecks instance/seat identities, inspects at most 20 compact reques
 
 Ordinary core tests run locally with Node and Git for publication-policy fixtures; they do not require CircleCI. Orca test-kit panel/worker tests and real Orca smoke tests are separate paths.
 
-CircleCI uses managed macOS ARM64 VMs with Xcode 26.4.1 / m4pro.medium. A pinned secret-scanning job must pass first; then run core jobs on Node 22.23.4 and 24.22.1, and a live job on Node 22.23.4. The live job repeats its own core gate and verifies the pinned Orca DMG's checksum, signature, and version. No secret context or provider login is required.
+CircleCI uses managed macOS ARM64 VMs with Xcode 26.4.1 / m4pro.medium. A pinned secret-scanning job must pass first; then run core jobs on Node 22.23.4 and 24.22.1 and live jobs on Node 22.23.4, 24.22.1, 26.13.0, 26.13.1, and the latest stable 26.x. Each Node version exercises the supported OpenRig pin and the exact stable version resolved from npm's `latest` tag. Each live job repeats its own core gate and verifies the pinned Orca DMG's checksum, signature, and version. No secret context or provider login is required.
 
-- A Node 24 core pass is not evidence of Apple Silicon OpenRig live support.
+- A live job must verify that the plugin selected that job's ordinary Node binary and used it for real OpenRig and SQLite checks. A core pass or a supported version number alone is not live evidence.
 - Preserve reports, JUnit, step logs, and captures even on failure. Runner-level validation exceptions must create failed JUnit cases, not only a failed process exit. Clean up CI-owned application downloads after either outcome.
 - Do not upload profiles, HOME directories, credentials, private launch bundles, environment dumps or raw secret-scanner reports. Publication checks cover reachable history and the Git candidate set, including untracked first-commit files, and emit locations only.
 - Metadata-save or example-refresh failures must not hide a terminal operation that was already accepted; retain its receipt and warn against repeating it.

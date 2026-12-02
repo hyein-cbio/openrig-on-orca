@@ -13,11 +13,13 @@ test('configuration rejects unknown fields, relative paths, shell lines and prov
   assert.equal(configFrom({ provider: 'none' }).provider, 'none')
 })
 
-test('supported runtime policy includes the Apple silicon Node 22 constraint', () => {
-  assert.equal(nodeSupported('v22.23.1', 'darwin', 'arm64'), true)
-  assert.equal(nodeSupported('24.1.0', 'darwin', 'arm64'), false)
-  assert.equal(nodeSupported('24.1.0', 'linux', 'x64'), true)
-  for (const version of ['20.9.0', '23.0.0', '26.0.0', 'oops']) assert.equal(nodeSupported(version), false)
+test('the Node version floor is 22 with no upper or even-major restriction', () => {
+  for (const version of ['v22.0.0', '23.0.0', 'v24.1.0', 'v26.14.0', 'v35.0.0-nightly20261202']) {
+    assert.equal(nodeSupported(version), true, version)
+  }
+  for (const version of ['v20.9.0', 'v21.99.0', '22.invalid', 'Infinity.0.0', 'oops']) {
+    assert.equal(nodeSupported(version), false, version)
+  }
 })
 
 test('instance environment removes parent identities but preserves ordinary credentials without reading them', () => {
@@ -63,6 +65,19 @@ test('discovery is read-only and does not require an agent, gh, docker or worksp
     assert.equal(result.tools.tmux, null)
     await assert.rejects(access(config.root))
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('discovery rejects Electron or Node below 22 even when explicitly selected', async () => {
+  const config = configFrom({ nodePath: process.execPath, rigPath: '/does-not-exist', tmuxPath: '/does-not-exist' })
+  for (const info of [{ version: 'v21.99.0', electron: false }, { version: 'v26.14.0', electron: true }]) {
+    const result = await discover(config, {
+      platform: 'darwin', arch: 'arm64',
+      execute: async () => ({ ok: true, stdout: JSON.stringify(info) })
+    })
+    assert.equal(result.tools.node, null)
+    assert.equal(result.nodes[0].compatible, false)
+    assert.equal(result.installed, false)
+  }
 })
 
 test('skipping provider checks preserves the scan’s selected Node and SQLite probe', async t => {

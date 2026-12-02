@@ -6,16 +6,33 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { assertLiveReport, cleanCiEnvironment, optionValue } from '../scripts/ci-support.mjs'
-import { findExecutable } from '../src/runtime.mjs'
+import { findExecutable, OPENRIG_VERSION } from '../src/runtime.mjs'
 import { installOrca } from './bootstrap-orca.mjs'
-import { NODES, ORCA } from './settings.mjs'
+import { NODE26_BASELINE, NODES, ORCA, RIG_TARGETS } from './settings.mjs'
 const exec = promisify(execFile)
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-export function validateCell(suite, version) {
-  if (suite === 'core' && [NODES.core22, NODES.core24].includes(version)) return
-  if (suite === 'orca' && version === NODES.live) return
-  throw new Error(`Unsupported CI cell: ${suite}/${version}`)
+export function validateCell(suite, version, actualNode, rigTarget = 'supported') {
+  if (!['core', 'orca'].includes(suite) || !NODES.includes(version)) throw new Error(`Unsupported CI cell: ${suite}/${version}`)
+  if (!RIG_TARGETS.includes(rigTarget) || (suite !== 'orca' && rigTarget !== 'supported')) throw new Error(`Unsupported OpenRig target: ${suite}/${rigTarget}`)
+  if (version !== '26') {
+    if (actualNode !== `v${version}`) throw new Error('Node does not match the exact CI cell version')
+    return
+  }
+  const actual = /^v26\.(\d+)\.\d+$/.exec(actualNode)
+  if (!actual || Number(actual[1]) < Number(NODE26_BASELINE.split('.')[1])) {
+    throw new Error(`The rolling CI cell needs stable Node 26 at or above ${NODE26_BASELINE}`)
+  }
+}
+export async function resolveLatestRigVersion(fetcher = fetch) {
+  const url = 'https://registry.npmjs.org/@openrig%2Fcli/latest'
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000) })
+  if (!response.ok) throw new Error('Cannot resolve the official @openrig/cli latest npm tag')
+  const release = await response.json()
+  if (release?.name !== '@openrig/cli' || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) {
+    throw new Error('The @openrig/cli latest tag did not return an exact stable version')
+  }
+  return release.version
 }
 const xml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 export function junitForSteps(steps) {
@@ -39,10 +56,12 @@ export async function cleanupRunnerDownload(directory, summary, remove = rm) {
 
 export async function runCi(argv) {
   const suite = optionValue(argv, '--suite'), version = optionValue(argv, '--node-version')
+  const rigTarget = optionValue(argv, '--rig-version') ?? 'supported'
   const artifacts = path.resolve(optionValue(argv, '--output') || `ci-results/${suite || 'invalid'}`)
   const reports = path.join(root, 'test-reports')
   const env = cleanCiEnvironment(process.env)
   let downloadDirectory
+  const downloads = async () => (downloadDirectory ??= await mkdtemp(path.join(tmpdir(), 'openrig-orca-ci-downloads-')))
   const summary = { suite, node: version, actualNode: process.version, platform: process.platform, arch: process.arch, steps: [], exitCode: 1 }
   await mkdir(artifacts, { recursive: true }); await mkdir(reports, { recursive: true })
   async function step(name, file, args, options = {}) {
@@ -57,10 +76,9 @@ export async function runCi(argv) {
     return result.stdout
   }
   try {
-    validateCell(suite, version)
+    validateCell(suite, version, process.version, rigTarget)
     if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('CircleCI worker requires a managed macOS ARM64 VM')
     if (process.getuid?.() === 0) throw new Error('Run the CI worker as an unprivileged user')
-    if (process.version !== `v${version}`) throw new Error('Node does not match the exact CI cell version')
     summary.source = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root, env })).stdout.trim()
     await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
     if (suite === 'orca') {
@@ -75,8 +93,7 @@ export async function runCi(argv) {
       const provided = optionValue(argv, '--orca-cli')
       if (provided) env.ORCA_CLI_COMMAND = path.resolve(provided)
       else {
-        downloadDirectory = await mkdtemp(path.join(tmpdir(), 'openrig-orca-ci-app-'))
-        const installed = await installOrca(downloadDirectory, { execute: (file, args, options = {}) => exec(file, args, { env, ...options }) })
+        const installed = await installOrca(path.join(await downloads(), 'orca'), { execute: (file, args, options = {}) => exec(file, args, { env, ...options }) })
         env.ORCA_CLI_COMMAND = installed.cli
         summary.bootstrap = { version: installed.version, sha256: installed.sha256, teamId: installed.teamId }
       }
@@ -90,11 +107,21 @@ export async function runCi(argv) {
       if (!checked.ok || !checked.result.panels.every(p => !p.issues.length && !p.warnings.length)) throw new Error('Plugin panel check is incomplete or contains warnings')
       const staged = JSON.parse(await step('stage', process.execPath, ['scripts/stage.mjs']))
       await step('inspect', cli, ['plugin', 'inspect', staged.path, '--json'])
+      const install = rigTarget === 'supported'
+      const rigVersion = install ? OPENRIG_VERSION : await resolveLatestRigVersion()
+      summary.rig = { target: rigTarget, expectedVersion: rigVersion }
+      const liveEnv = { ...env, PATH: [path.dirname(process.execPath), env.PATH].filter(Boolean).join(path.delimiter) }
+      delete liveEnv.OPENRIG_TEST_RIG
+      if (!install) {
+        const prefix = path.join(await downloads(), 'openrig-latest')
+        await step('openrig-latest-install', 'npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org/', `@openrig/cli@${rigVersion}`], { env: liveEnv })
+        liveEnv.OPENRIG_TEST_RIG = path.join(prefix, 'node_modules', '.bin', 'rig')
+      }
       const output = path.join(artifacts, 'live')
-      await step('sandbox', process.execPath, ['scripts/sandbox.mjs', '--install', '--approve-plugin', '--output', output])
+      await step('sandbox', process.execPath, ['scripts/sandbox.mjs', ...(install ? ['--install'] : []), '--approve-plugin', '--output', output], { env: liveEnv })
       const report = JSON.parse(await readFile(path.join(output, 'report.json'), 'utf8'))
-      assertLiveReport(report, { install: true })
-      summary.live = { checks: report.checks.map(c => c.id), visual: report.visual }
+      assertLiveReport(report, { install, nodeVersion: process.version, rigVersion })
+      summary.live = { node: report.versions.selectedNode, openrig: report.versions.openrig, checks: report.checks.map(c => c.id), visual: report.visual }
     }
     await step('tracked-clean', 'git', ['diff', '--exit-code', 'HEAD'])
     summary.exitCode = 0

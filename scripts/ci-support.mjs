@@ -1,6 +1,6 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { configFrom } from '../src/runtime.mjs'
+import { configFrom, OPENRIG_VERSION } from '../src/runtime.mjs'
 
 export function sandboxConfig(root, { install = false, rigPath, daemonPort, nodePath = process.execPath }) {
   const data = path.join(root, 'data')
@@ -102,10 +102,17 @@ export function assertPiReconnectReport(report) {
 }
 
 export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agents', 'existing-daemon-start', 'tui-console', 'example-opened', 'two-seats', 'pod-inventory', 'native-relationships', 'seat-attached', 'detach-preserves-seat', 'example-stopped', 'templates-validated', 'frozen-launch-review', 'frozen-terminal-launch', 'unified-panel', 'topology-layout', 'topology-drilldown', 'report-tooltip', 'user-report-cards', 'user-report-controls', 'tui-controls', 'instance-controls', 'seat-start-controls', 'messages-controls', 'pi-html-controls', 'refresh-render-stability', 'refresh-visibility', 'cleanup-complete']
-export function assertLiveReport(report, { install = false } = {}) {
+export function assertLiveReport(report, { install = false, nodeVersion = 'v22.23.4', rigVersion = OPENRIG_VERSION } = {}) {
   if (report.exitCode !== 0 || report.error) throw new Error('Live suite did not succeed')
-  const required = [...LIVE_CHECKS, ...(install ? ['install-opened', 'first-install'] : [])]
+  const frozenChecks = ['frozen-launch-review', 'frozen-terminal-launch']
+  const compatibilityChecks = rigVersion === OPENRIG_VERSION ? LIVE_CHECKS
+    : [...LIVE_CHECKS.filter(id => !frozenChecks.includes(id)), 'frozen-launch-version-guard']
+  const required = [...compatibilityChecks, ...(install ? ['install-opened', 'first-install'] : [])]
   for (const id of required) if (report.checks.filter(check => check.id === id).length !== 1) throw new Error(`Missing or duplicate live check: ${id}`)
-  if (report.versions?.orca !== '1.4.258' || !report.versions?.node?.startsWith('v22.')) throw new Error('Live report runtime does not match the pinned compatibility target')
+  if (report.versions?.orca !== '1.4.258' || report.versions.node !== nodeVersion || report.versions.selectedNode !== nodeVersion) {
+    throw new Error(`Live report must show both the harness and plugin using ${nodeVersion} with Orca 1.4.258`)
+  }
+  const observedRig = String(report.versions.openrig || '').trim().split(/\s+/, 1)[0]
+  if (observedRig !== rigVersion) throw new Error(`Live report must show the plugin using OpenRig ${rigVersion}; observed ${observedRig || 'no version'}`)
   if (report.visual !== 'captured-seeded-profile') throw new Error('Unified panel capture is missing')
 }

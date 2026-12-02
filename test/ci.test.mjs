@@ -4,10 +4,11 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fr
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { assertLiveReport, cleanCiEnvironment, isolatedProfileSeed, LIVE_CHECKS, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from '../scripts/ci-support.mjs'
-import { configFrom, discover } from '../src/runtime.mjs'
+import { configFrom, discover, OPENRIG_VERSION } from '../src/runtime.mjs'
 import { verifyArtifact, verifySignature } from '../ci/bootstrap-orca.mjs'
-import { validateCell, junitForSteps } from '../ci/run-ci.mjs'
-import { ORCA } from '../ci/settings.mjs'
+import { validateCell, junitForSteps, resolveLatestRigVersion } from '../ci/run-ci.mjs'
+import { NODES, ORCA, RIG_TARGETS } from '../ci/settings.mjs'
+import { parse } from 'yaml'
 
 test('first-install sandbox ignores an available external rig before and after its private install', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sandbox-rig-isolation-')))
@@ -89,16 +90,58 @@ test('CI forwards an allowlist, not credentials or local Orca account/runtime id
   const env = cleanCiEnvironment({ PATH: '/bin', HOME: '/tmp/home', NPM_CONFIG_CACHE: '/tmp/cache', CIRCLE_TOKEN: 'secret', SSH_AUTH_SOCK: '/socket', CODEX_HOME: '/private', ORCA_RUNTIME_SOURCE_ID: 'wrong', OPENAI_API_KEY: 'secret', NODE_OPTIONS: 'unsafe', ORCA_CLI_COMMAND: '/test/orca' })
   assert.deepEqual(env, { PATH: '/bin', HOME: '/tmp/home', NPM_CONFIG_CACHE: '/tmp/cache', ORCA_CLI_COMMAND: '/test/orca', CI: 'true' })
 })
-test('live report must prove all lifecycle checks and cleanup without skips', () => {
-  const report = { exitCode: 0, checks: [...LIVE_CHECKS, 'install-opened', 'first-install'].map(id => ({ id })), versions: { node: 'v22.23.4', orca: ORCA.version }, visual: 'captured-seeded-profile' }
-  assertLiveReport(report, { install: true })
-  assert.throws(() => assertLiveReport({ ...report, checks: report.checks.filter(c => c.id !== 'cleanup-complete') }, { install: true }), /cleanup-complete/)
-  assert.throws(() => assertLiveReport({ ...report, error: 'failed' }), /did not succeed/)
-  assert.throws(() => assertLiveReport({ ...report, visual: 'not-captured' }), /capture/)
+test('live reports prove the selected runtime as well as lifecycle, capture and cleanup', () => {
+  const report = { exitCode: 0, checks: [...LIVE_CHECKS, 'install-opened', 'first-install'].map(id => ({ id })), visual: 'captured-seeded-profile' }
+  for (const nodeVersion of ['v22.23.4', 'v24.22.1', 'v26.13.0', 'v26.13.1', 'v26.14.0']) {
+    const versions = { node: nodeVersion, selectedNode: nodeVersion, orca: ORCA.version, openrig: OPENRIG_VERSION }
+    assertLiveReport({ ...report, versions }, { install: true, nodeVersion })
+    assert.throws(() => assertLiveReport({ ...report, versions: { ...versions, selectedNode: undefined } }, { nodeVersion }), /harness and plugin/)
+  }
+  report.versions = { node: 'v26.14.0', selectedNode: 'v26.14.0', orca: ORCA.version, openrig: OPENRIG_VERSION }
+  const options = { install: true, nodeVersion: 'v26.14.0' }
+  const latest = { ...report, versions: { ...report.versions, openrig: '0.7.26' }, checks: report.checks.filter(check => !['first-install', 'install-opened', 'frozen-launch-review', 'frozen-terminal-launch'].includes(check.id)) }
+  const latestOptions = { nodeVersion: 'v26.14.0', rigVersion: '0.7.26' }
+  assert.throws(() => assertLiveReport(latest, latestOptions), /frozen-launch-version-guard/)
+  latest.checks.push({ id: 'frozen-launch-version-guard' })
+  assertLiveReport(latest, latestOptions)
+  for (const [lane, laneOptions] of [[report, options], [latest, latestOptions]]) {
+    const checks = lane.checks.filter(check => check.id !== 'pi-html-controls')
+    assert.throws(() => assertLiveReport({ ...lane, checks }, laneOptions), /pi-html-controls/)
+  }
+  assert.throws(() => assertLiveReport({ ...latest, versions: report.versions }, latestOptions), /using OpenRig 0\.7\.26/)
+  assert.throws(() => assertLiveReport(latest, { ...latestOptions, install: true }), /install-opened/)
+  assert.throws(() => assertLiveReport({ ...report, versions: { ...report.versions, selectedNode: 'v22.23.4' } }, options), /harness and plugin/)
+  assert.throws(() => assertLiveReport({ ...report, checks: report.checks.filter(c => c.id !== 'cleanup-complete') }, options), /cleanup-complete/)
+  assert.throws(() => assertLiveReport({ ...report, error: 'failed' }, options), /did not succeed/)
+  assert.throws(() => assertLiveReport({ ...report, visual: 'not-captured' }, options), /capture/)
 })
-test('CI cell policy does not misrepresent Apple silicon Node 24 as a live OpenRig target', () => {
-  validateCell('core', '22.23.4'); validateCell('core', '24.22.1'); validateCell('orca', '22.23.4')
-  assert.throws(() => validateCell('orca', '24.22.1'), /Unsupported/)
+test('CI cells require the exact pins or stable Node 26 at or above the rolling floor', () => {
+  for (const suite of ['core', 'orca']) {
+    for (const pin of NODES.filter(node => node !== '26')) validateCell(suite, pin, `v${pin}`)
+    for (const version of ['v26.13.0', 'v26.14.0', 'v26.99.1']) validateCell(suite, '26', version)
+  }
+  for (const version of ['v22.23.4', 'v24.22.1', 'v26.12.9', 'v26.99.1-rc.1', 'v27.0.0']) {
+    assert.throws(() => validateCell('orca', '26', version), /needs stable Node 26/)
+  }
+  assert.throws(() => validateCell('orca', '26.13.0', 'v26.13.1'), /exact CI cell version/)
+  assert.throws(() => validateCell('orca', 'latest', 'v26.14.0'), /Unsupported/)
+  assert.throws(() => validateCell('unknown', '26', 'v26.14.0'), /Unsupported/)
+  for (const target of RIG_TARGETS) validateCell('orca', '26', 'v26.14.0', target)
+  assert.throws(() => validateCell('core', '26', 'v26.14.0', 'latest'), /Unsupported OpenRig target/)
+  assert.throws(() => validateCell('orca', '26', 'v26.14.0', 'next'), /Unsupported OpenRig target/)
+})
+test('latest OpenRig resolves the official npm tag to an exact stable version', async () => {
+  const release = { name: '@openrig/cli', version: '0.7.26' }
+  assert.equal(await resolveLatestRigVersion(async (url, options) => {
+    assert.equal(url, 'https://registry.npmjs.org/@openrig%2Fcli/latest')
+    assert.equal(options.redirect, 'error')
+    assert.ok(options.signal instanceof AbortSignal)
+    return { ok: true, json: async () => release }
+  }), release.version)
+  for (const metadata of [{ ...release, name: 'different' }, { ...release, version: '0.7.26-rc.1' }, { ...release, version: '^0.7.26' }]) {
+    await assert.rejects(resolveLatestRigVersion(async () => ({ ok: true, json: async () => metadata })), /exact stable version/)
+  }
+  await assert.rejects(resolveLatestRigVersion(async () => ({ ok: false })), /Cannot resolve/)
 })
 test('bootstrap verifies checksum and publisher before executing the pinned app', () => {
   verifyArtifact(ORCA.sha256)
@@ -119,6 +162,21 @@ test('CircleCI uses managed macOS, pinned versions and no credential context or 
   assert.match(config, /store_test_results/); assert.match(config, /store_artifacts/)
   assert.match(config, /node ci\/ensure-tmux\.mjs --install/)
   assert.doesNotMatch(config, /command -v tmux.*\|\| brew install/)
+  const { workflows, jobs } = parse(config)
+  const live = workflows['macos-validation'].jobs.flatMap(job => job['orca-live'] ? [job['orca-live']] : [])
+  const supported = live.filter(job => !job.matrix)
+  assert.deepEqual(supported.map(job => job['node-version']), [...NODES])
+  assert.equal(new Set(supported.map(job => job.name)).size, NODES.length)
+  const latest = live.filter(job => job.matrix)
+  assert.equal(latest.length, 1)
+  assert.deepEqual(latest[0].matrix.parameters, { 'node-version': [...NODES], 'rig-version': ['latest'] })
+  for (const job of live) assert.deepEqual(job.requires, ['macos-secret-scan'])
+  assert.deepEqual(jobs['orca-live'].parameters['rig-version'].enum, [...RIG_TARGETS])
+  assert.equal(jobs['orca-live'].parameters['rig-version'].default, 'supported')
+  assert.ok(supported.every(job => !job['rig-version'] || job['rig-version'] === 'supported'))
+  const steps = jobs['orca-live'].steps
+  assert.equal(steps[0].prepare['node-version'], '<< parameters.node-version >>')
+  assert.ok(steps.some(step => step.run?.command.includes("--suite orca --node-version '<< parameters.node-version >>'")))
 })
 test('cleanup waits on macOS exit transitions but never treats an unrelated live PID as owned', () => {
   assert.equal(processSampleState('', ['/test']), 'gone')

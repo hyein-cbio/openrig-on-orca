@@ -24,7 +24,7 @@ OpenRig daemon + team / seat
 - **Agents:** Choose Claude Code, Codex, both, or configure later. Installation and daemon setup can finish without an agent; agent-team execution remains unavailable.
 - **Not required:** Herdr, cmux, Ghostty, or a separate terminal app.
 - **Optional:** Homebrew, nvm, curl, jq, git, gh, and Docker. Individual features or projects may need them, but they are not universal installation gates.
-- OpenRig installation is pinned to **`0.7.13`**. Node 22 and 24 are checked; Apple Silicon Macs require Node 22 under the current OpenRig compatibility guidance.
+- Managed OpenRig installation is pinned to **`0.7.13`**. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon. OpenRig and its native SQLite binding must still pass verification with the selected Node.
 
 ## Additional Intel Mac entry
 
@@ -320,9 +320,9 @@ Add `--keep` to retain the sandbox for manual inspection. Otherwise, the test cl
 
 ## CircleCI macOS
 
-`.circleci/config.yml` follows the managed macOS setup in `dsh-session-cleanup`. A checksum-pinned Gitleaks job checks Git history and current commit candidates first. Xcode 26.4.1 / m4pro.medium then independently runs Node 22 and 24 core tests and the **Node 22 live Orca/OpenRig suite**. Orca ARM64 1.4.258 installs into a private directory after verification of the official DMG's pinned SHA-256 and signature. Jobs do not sign in to accounts, run paid agents, or deploy anything.
+`.circleci/config.yml` follows the managed macOS setup in `dsh-session-cleanup`. A checksum-pinned Gitleaks job checks Git history and current commit candidates first. Xcode 26.4.1 / m4pro.medium then runs Node 22 and 24 core jobs and the full **live Orca/OpenRig suite** on Node 22.23.4, 24.22.1, 26.13.0, 26.13.1, and the latest stable 26.x. Orca ARM64 1.4.258 installs into a private directory after verification of the official DMG's pinned SHA-256 and signature. Jobs do not sign in to accounts, run paid agents, or deploy anything.
 
-JUnit, allowlisted logs, and example screenshots are collected. Missing required checks, installation, either seat, attach/detach, explicit stop, template validation, or cleanup fail the suite. A Node 24 core pass does not establish Apple Silicon OpenRig execution support.
+Every live Node cell tests the supported OpenRig version (`0.7.13`, installed by the plugin) and the current stable npm `latest` (resolved to an exact version and installed in a disposable prefix). Each live report records the exact Node and OpenRig versions used by the plugin. JUnit, allowlisted logs, and example screenshots are collected. A wrong Node version, missing required checks, failed installation or SQLite probe, skipped seat lifecycle checks, invalid templates, or incomplete cleanup fail the suite.
 
 Run `node scripts/scan-secrets.mjs` for a quick Git-candidate check, or `node ci/check-secrets.mjs --bootstrap` for the pinned full history/current-candidate gate on macOS ARM64. Reports contain locations and rule IDs, not credential values. Common credential/key/state files are ignored, but force-staged files and historical secrets still need detection.
 

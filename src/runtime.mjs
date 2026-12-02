@@ -97,9 +97,9 @@ export async function findExecutable(name, env, override = '') {
   return null
 }
 
-export function nodeSupported(version, platform = process.platform, arch = process.arch) {
-  const major = Number(String(version).replace(/^v/, '').split('.')[0])
-  return (major === 22 || major === 24) && !(platform === 'darwin' && arch === 'arm64' && major !== 22)
+export function nodeSupported(version) {
+  const major = /^v?(\d+)\.\d+\.\d+(?:[-+][\w.+-]+)?$/.exec(String(version))?.[1]
+  return Number(major) >= 22
 }
 
 export async function discover(config, { baseEnv = process.env, execute = run, platform = process.platform, arch = process.arch, checkProviders = true } = {}) {
@@ -117,7 +117,7 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
     const result = await execute(candidate, ['-p', 'JSON.stringify({version:process.version,electron:!!process.versions.electron})'], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' } })
     try {
       const info = JSON.parse(result.stdout)
-      nodes.push({ path: candidate, version: info.version, compatible: result.ok && !info.electron && nodeSupported(info.version, platform, arch) })
+      nodes.push({ path: candidate, version: info.version, compatible: result.ok && !info.electron && nodeSupported(info.version) })
     } catch { nodes.push({ path: candidate, version: 'unavailable', compatible: false }) }
   }
   const selected = nodes.find(n => n.compatible)

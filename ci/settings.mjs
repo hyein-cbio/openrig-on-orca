@@ -1,5 +1,8 @@
 export const MACOS = { xcode: '26.4.1', resourceClass: 'm4pro.medium' }
-export const NODES = { core22: '22.23.4', core24: '24.22.1', live: '22.23.4' }
+export const NODE26_BASELINE = '26.13.0'
+// The bare major is the rolling latest stable Node 26 lane in the pinned Node orb.
+export const NODES = Object.freeze(['22.23.4', '24.22.1', NODE26_BASELINE, '26.13.1', '26'])
+export const RIG_TARGETS = Object.freeze(['supported', 'latest'])
 export const GITLEAKS = {
   version: '8.24.3',
   url: 'https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_darwin_arm64.tar.gz',
