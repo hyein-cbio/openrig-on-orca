@@ -50,14 +50,14 @@ Skip the download using an explicitly selected existing installation:
 OPENRIG_TEST_RIG=/absolute/path/to/rig node scripts/sandbox.mjs --approve-plugin --output ci-results/local-live
 ```
 
-The following real-app checks passed:
+The earlier real-app run passed the checks below. Its demo view checks are historical; see [the current live suite](CI.md#live-suite-and-artifacts) for the standalone TUI and Native inventory checks.
 
 1. Install official OpenRig for the first time **inside an Orca terminal**, using the plugin's installation plan.
 2. Create, query, and close a real better-sqlite3 database with the selected Node.
 3. Finish installation without an agent and start a no-kernel daemon.
 4. Create and run the plugin's Example Window terminal-only topology.
-5. Attach read-only to **both Builder and Reviewer seats** in real Orca PTYs and verify their `SIMULATION ONLY` output.
-6. Close each view and verify its tmux seat remains `running`.
+5. The then-current demo view showed both Builder and Reviewer seats’ `SIMULATION ONLY` output in real Orca PTYs.
+6. Closing those historical views left both tmux seats running.
 7. Stop only that team through a separately confirmed **Stop demo** plan.
 8. Generate Claude-only and Codex-only examples, then validate **both RigSpecs and all four AgentSpecs** with real OpenRig. Do not launch actual agents.
 9. Freeze both real-provider templates with OpenRig's assembler and inspect their declared settings/uncertainties. Verify source-role changes do not alter the archives.
@@ -162,9 +162,11 @@ The runner opens/closes only its own allowlisted loopback preview and browser ta
 
 `test/daemon-start.test.mjs` and worker/controller regressions cover explicit port entry, managed versus existing homes, missing or substituted SQLite files, stale or live native records, busy ports, tool changes, review invalidation and no routing write. The browser fixture checks the single Preparation selector, Dashboard shortcut, offline port entry and exact review without executing its simulated proposal. The live sandbox additionally stops its own test daemon, reviews and starts that same existing database through its private default TUI source, and verifies the same DB and seat registrations without starting agents. No personal daemon is used.
 
-## Live Pi timeline
+## Live Agent timeline
 
 `orca plugin test . --json` checks bounded JSONL projection, incomplete UTF-8 appends, bad/oversized records, file replacement and truncation, cursor checkpoints, caller-bound leases and rejection of late replies. Set `OPENRIG_TEST_RIG` to the exact npm-installed OpenRig executable to also exercise the loaded worker against a private synthetic SQLite database, runner sidecar and managed Pi files. This verifies exact-file selection (no newer-sibling fallback), runner state with compaction summaries larger than 16 KiB, incremental append, waiting during a stop or restore, following a verified replacement for the same node, and stopping if the durable node changes. Session and controller tests also check that a change during a read does not publish staged rows or mix two histories. It does not start an agent or use real history.
+
+`node --test test/fx-live-source.test.mjs` covers exact pane/process binding, same-workspace decoys, ambiguity, bounded completed-turn projection, opt-in capture, and dropping all staged content on a mid-read session switch. The isolated Orca sandbox verifies the shipped Dashboard with synthetic Pi, `fx` and Codex seats, including the actual browser disclosure and read-only polling path.
 
 After changing authored visualizer inputs, run `node scripts/build-visualizer.mjs` before the browser test. With local Orca running, run `node scripts/test-pi-live-browser.mjs` from this worktree. It uses the shipped bundle in a temporary Orca browser tab, a synthetic request bridge and a 390 px viewport. It checks explicit opt-in and exact scope, right-aligned prompts, inert inline Markdown, collapsed consecutive tool groups, in-place result updates, scroll preservation, selection reset and no polls after hiding. `--dark` uses a 274 px viewport; `--capture` saves a screenshot containing only the synthetic fixture. The staging tests verify the vendored pi-esp CSS and both MIT/provenance notices (pi-esp renderer and Orca prompt layout), and reject stale imported inputs. Loaded-worker and browser checks are separate; neither installs or modifies your personal plugin.
 
@@ -201,21 +203,7 @@ The harness closes its result terminal and follow, unloads the staged plugin, st
 
 With the versions above, the expanded desktop run exited 0 with all 12 required checks and no cleanup warnings. The test drove the installed plugin and real Orca PTYs; it did not use real Pi history, start a Pi process, or call a model. `test/pi-reconnect-report.test.mjs` exercises the success gate against missing and duplicate evidence, invalid versions, incomplete cleanup and other inconsistent results.
 
-**Optional real Pi / provider smoke (unverified):** In a separate disposable Orca profile and OpenRig instance, register a dedicated Pi seat with a disposable working directory and an existing managed history. Stop the seat while preserving its history, then open Live Pi, review and explicitly confirm the start, and inspect the result PTY. If native navigation hides the Dashboard, returning to it must show an empty, paused Live Pi until **Verify and resume** is clicked. If the Dashboard remains visible, follow must stay active while reviewing and reconnect to the same registered seat as Native metadata becomes ready. Verify the durable node, canonical session and SQLite resume token against the runner sidecar and Pi header. If testing a model response, use only a test account and a synthetic prompt in that isolated seat. Record whether the host actually hid the Dashboard and which history file was verified. Stop the test rig and daemon, close its terminals, unload the plugin, and remove only this separate profile and instance after shutdown.
-
-## Pi HTML snapshots
-
-`test/pi-html-export.test.mjs` covers exact Native identity (including committed account-switch directories), newer-sibling decoys, non-Pi/personal/missing/ambiguous files, runner/header mismatches, complete-record snapshots, append/rewrite/truncation handling, isolated exporter HOME/argv, original-byte/mtime preservation, export/tool changes, offline sandbox policy, encoded special-character paths and browser failure/reuse without re-export. Controller/worker tests bind the selected observed instance/pod/Pi seat without connecting operation routing, preserve drafts and reject unowned artifacts. The real browser control fixture performs only simulated export/reopen receipts; the Native topology controller has separate explicit-action/YAML/staleness coverage.
-
-For the optional installed-tool smoke (no agents or model calls), set explicit tools and, optionally, an exact local browser destination:
-
-```sh
-OPENRIG_TEST_RIG=/absolute/path/to/rig OPENRIG_TEST_PI=/absolute/path/to/pi \
-OPENRIG_PI_BROWSER_WORKSPACE=identity:exact-local-workspace \
-node --test test/pi-html-export.test.mjs
-```
-
-`src/pi-html-worker.test.ts` also verifies successful prepare/execute/reopen through Orca's actual worker loader when the two tool paths are supplied to `orca plugin test`; its mock workspace cannot open an unrelated real browser tab. Both installed-tool smokes create only synthetic managed Pi seats/databases under private temporary directories. It uses the actual SQLite binding, supported Pi CLI export and native Orca file-URL browser, verifies original bytes/mtime, and closes only its own browser page. The opaque iframe intentionally is not readable through the outer page's AX snapshot; screenshot review verifies the rendered tool call/result. The optional smoke is skipped when tool paths are absent; CI does not install/authenticate Pi silently.
+**Optional real Pi / provider smoke (unverified):** In a separate disposable Orca profile and OpenRig instance, register a dedicated Pi seat with a disposable working directory and an existing managed history. Stop the seat while preserving its history, then open Live Agent, review and explicitly confirm the start, and inspect the result PTY. If native navigation hides the Dashboard, returning to it must show an empty, paused Live Agent until **Verify and resume** is clicked. If the Dashboard remains visible, follow must stay active while reviewing and reconnect to the same registered seat as Native metadata becomes ready. Verify the durable node, canonical session and SQLite resume token against the runner sidecar and Pi header. If testing a model response, use only a test account and a synthetic prompt in that isolated seat. Record whether the host actually hid the Dashboard and which history file was verified. Stop the test rig and daemon, close its terminals, unload the plugin, and remove only this separate profile and instance after shutdown.
 
 ## Messages tab
 
@@ -223,7 +211,7 @@ Controller cases preserve message draft/recipient/pod across all three tabs, inv
 
 ## Prominent seat-start controls
 
-Browser controller fixtures select a pod at 274px in dark mode and verify that the highlighted per-seat start section appears below the diagram and Live Pi, before reports, and contains the result-workspace picker. Mismatched operation routing and missing workspace keep buttons disabled with visible prerequisites. A supported stopped Pi fixture receives one primary review button; an unsupported custom runtime gets an explanation instead. Clicking the button produces the exact instance/pod/seat-scoped review, with startup-risk consent still unchecked and confirmation disabled. The fixture bridge never executes a startup or config mutation; real agent launches are not part of this UI check. Existing worker requery/no-op/consent guards remain unchanged.
+Browser controller fixtures select a pod at 274px in dark mode and verify that the highlighted per-seat start section appears below the diagram and Live Agent, before reports, and contains the result-workspace picker. Mismatched operation routing and missing workspace keep buttons disabled with visible prerequisites. A supported stopped Pi fixture receives one primary review button; an unsupported custom runtime gets an explanation instead. Clicking the button produces the exact instance/pod/seat-scoped review, with startup-risk consent still unchecked and confirmation disabled. The fixture bridge never executes a startup or config mutation; real agent launches are not part of this UI check. Existing worker requery/no-op/consent guards remain unchanged.
 
 ## Standalone TUI view
 

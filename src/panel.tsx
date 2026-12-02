@@ -19,7 +19,6 @@ const notice = atom('')
 const receipt = atom<TerminalReceipt | null>(null)
 const plan = atom<Plan | null>(null)
 const seats = atom<Seat[] | null>(null)
-const readOnly = atom(true)
 const spec = atom('')
 const instructionSeat = atom('')
 const instructionText = atom('')
@@ -87,7 +86,6 @@ async function execute() {
     if (pending.queueTask) set(taskResult, { id: pending.queueTask.id, destination: pending.queueTask.destination, registration: 'unverified', state: 'unknown', detail: 'Create requested; registration is not confirmed. Reconcile this ID before any retry.' })
     const result = await plugin.request('setup.execute', { planId: pending.id, workspaceId: read(workspaceId), ...(pending.seatLaunch ? { acceptStartupRisk: read(startupRisk) } : {}) })
     if ('noOp' in result) { set(notice, result.detail); return }
-    if (!('terminalId' in result)) { set(notice, result.detail); return }
     set(receipt, result)
     if (result.task) set(taskResult, result.task)
     if (pending.queueTask) { set(taskRecipient, ''); set(taskSummary, ''); set(taskBody, '') }
@@ -114,14 +112,6 @@ async function refreshSeats() {
     set(plan, null); set(instructionSeat, ''); set(taskRecipient, '')
     set(seats, null)
     set(seats, (await plugin.request('seats.list')).seats)
-  })
-}
-
-async function attach(key: string) {
-  await perform(async () => {
-    const result = await plugin.request('seat.attach', { key, workspaceId: read(workspaceId), readOnly: read(readOnly) })
-    set(receipt, result)
-    set(notice, 'Closing the view only detaches; the seat stays running. Recover the existing terminal instead of opening another view.')
   })
 }
 
@@ -258,16 +248,15 @@ export default function Panel() {
             </Tab>
             <Tab value="teams" label="Teams" icon="layers">
               {!pending && <Stack gap="md">
-                <Card title="Live seats" description="OpenRig owns session lifecycle. Orca owns the view.">
+                <Card title="Live seats" description="OpenRig owns the seat lifecycle.">
                   <Stack gap="sm">
-                    <Row gap="sm" wrap><Button size="sm" disabled={waiting || isDirty || !snapshot.installed} onPress={refreshSeats}>Refresh seats</Button><Checkbox label="Read-only seat view" checked={read(readOnly)} onChange={value => set(readOnly, value)} /></Row>
+                    <Button size="sm" disabled={waiting || isDirty || !snapshot.installed} onPress={refreshSeats}>Refresh seats</Button>
                     {read(seats) === null ? <Text muted>Refresh to read this OpenRig instance. A failed check never starts or restarts it.</Text> : !read(seats)!.length ? <EmptyState icon="bot" title="No seats yet" description="Launch a configured team, or open the OpenRig dashboard." /> : read(seats)!.map(seat => (
                       <Card key={seat.key} title={`${seat.rigName} / ${seat.logicalId}`}>
                         <Stack gap="xs">
                           <Row gap="xs" wrap><Badge tone={seat.attention ? 'warning' : 'neutral'}>{seat.attention ? 'Needs attention' : seat.status}</Badge><Text size="xs" muted>{seat.runtime} · {seat.activity}</Text></Row>
                           <Code>{seat.session || 'No session yet'}</Code>
                           <Button key={`start:${seat.key}`} size="sm" disabled={waiting || isDirty || !read(workspaceId) || !snapshot.installed || !canStartSeat(seat)} onPress={() => prepare('launch-seat', { seatKey: seat.key })}>Review seat start</Button>
-                          <Button size="sm" disabled={waiting || isDirty || !read(workspaceId) || seat.status !== 'running'} onPress={() => attach(seat.key)}>Open seat view</Button>
                         </Stack>
                       </Card>
                     ))}
@@ -283,7 +272,7 @@ export default function Panel() {
                       placeholder="A single-line instruction, up to 2000 characters"
                       onChange={value => { set(instructionText, value); set(plan, null) }} />
                     {read(instructionText) && instructionProblem && <Text tone="warning" size="xs">{instructionProblem}</Text>}
-                    <Text tone="warning" size="xs">May trigger paid model calls and file edits. Read-only seat view does not restrict agent tools. Review the exact recipient and text before confirming. Do not include secrets or resend after a timeout without checking the agent.</Text>
+                    <Text tone="warning" size="xs">May trigger paid model calls and file edits. Review the exact recipient and text before confirming. Do not include secrets or resend after a timeout without checking the agent.</Text>
                     <Button size="sm" disabled={waiting || isDirty || !read(workspaceId) || !snapshot.installed || !canInstruct(selectedAgent) || Boolean(instructionProblem)}
                       onPress={() => prepare('send-instruction', { seatKey: read(instructionSeat), message: read(instructionText) })}>Review instruction</Button>
                   </Stack>
@@ -307,7 +296,7 @@ export default function Panel() {
                     <Text muted size="xs">Use an Example Window template, or export a library spec to a local file first. Declared resources are frozen; no automatic model or permission changes.</Text>
                   </Stack>
                 </Card>
-                <Callout title="Closing a tab is not stopping a seat" icon="info"><Text>A seat view attaches to OpenRig’s tmux session. Close it to detach; use OpenRig for deliberate stop or recovery operations.</Text></Callout>
+                <Callout title="Seat lifecycle" icon="info"><Text>Use OpenRig for deliberate stop or recovery operations.</Text></Callout>
               </Stack>}
             </Tab>
             <Tab value="paths" label="Paths" icon="folder">

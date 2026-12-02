@@ -52,7 +52,6 @@
     <div class="toolbar"><button id="confirm-operation" type="button" class="primary">Confirm and open in Orca terminal</button><button id="cancel-operation" type="button">Cancel review</button></div>
   </section>
   <section id="plugin-receipt" class="operation-card" aria-label="Existing result terminal" hidden><h2>Result terminal</h2><p id="receipt-summary"></p><p id="receipt-warning"></p><pre id="receipt-recovery"></pre><button id="reveal-terminal" type="button">Reveal existing result terminal</button></section>
-  <section id="pi-html-result" class="operation-card" hidden><h2>Pi HTML snapshot</h2><p id="pi-html-status"></p><code id="pi-html-path"></code><p id="pi-html-snapshot"></p><button id="pi-html-open" type="button">Open exported HTML in Orca</button></section>
   <section id="plugin-task" class="operation-card" aria-label="Task registration snapshot" hidden><h2>Request status and reply</h2><code id="task-id"></code><p id="task-state"></p><p id="task-detail"></p><button id="check-task" type="button">Check request / reply</button><div id="task-resolution-card" hidden><p id="task-resolution-meta"></p><pre id="task-resolution"></pre></div><small>A recorded reply does not verify the result.</small></section>
 
   <section id="preparation-view" role="tabpanel" aria-labelledby="view-preparation">
@@ -107,8 +106,7 @@
       <aside class="inspector" aria-label="Selected agent details">
         <span id="entity-details" class="eyebrow">AGENT DETAILS</span><h2 id="agent-name">Select an agent</h2><p id="agent-hint">Select a node in the diagram to inspect its declared settings.</p>
         <dl><dt>Pod</dt><dd id="detail-pod">—</dd><dt>Role</dt><dd id="detail-role">—</dd><dt>Runtime</dt><dd id="detail-runtime">—</dd><dt>Model</dt><dd id="detail-model">—</dd><dt>Agent reference</dt><dd id="detail-reference">—</dd><dt>Status summary</dt><dd id="detail-lifecycle">—</dd><dt>Activity</dt><dd id="detail-activity">—</dd><dt>Attention flag</dt><dd id="detail-attention">—</dd></dl>
-        <button id="topology-pi-live" type="button" hidden>Open Live Pi</button>
-        <button id="topology-pi-export" type="button" hidden>Export HTML and open in Orca…</button>
+        <button id="topology-pi-live" type="button" hidden>Open Live Agent</button>
       </aside>
     </section>
     <ul id="warnings" aria-label="Projection notes"></ul>
@@ -117,23 +115,29 @@
     <noscript>This local visualizer requires JavaScript. No YAML was processed.</noscript>
   </section>
 </section>
-    <section id="declaration-mode-note" class="plugin-message warning" hidden><p>YAML preview · seat views and operations are locked.</p><button id="restore-pod-diagram" type="button">Return to pod</button></section>
+    <section id="declaration-mode-note" class="plugin-message warning" hidden><p>YAML preview · Live Agent and operations are locked.</p><button id="restore-pod-diagram" type="button">Return to pod</button></section>
     <section id="pi-live" class="operation-card" aria-labelledby="pi-live-heading" hidden>
       <header class="toolbar">
-        <div><span class="eyebrow">NATIVE PI / READ ONLY</span><h2 id="pi-live-heading" tabindex="-1">Live Pi</h2><p id="pi-live-target"></p></div>
-        <button id="pi-live-close" type="button">Close Live Pi</button>
+        <div><span id="pi-live-runtime" class="eyebrow">NATIVE PI / READ ONLY</span><h2 id="pi-live-heading" tabindex="-1">Live Agent</h2><p id="pi-live-target"></p></div>
+        <button id="pi-live-close" type="button">Close Live Agent</button>
       </header>
       <div class="toolbar"><p id="pi-live-status" role="status"></p><button id="pi-live-resume" type="button" hidden>Verify and resume</button></div>
       <small id="pi-live-note" hidden></small>
       <p id="pi-live-empty" class="plugin-message">No displayable recent records yet.</p>
       <div id="pi-live-log" hidden></div>
-      <small>Completed records only; this viewer does not save them.</small>
+      <small id="pi-live-completed">Completed records only; this viewer does not save them.</small>
+      <button id="fx-live-preview-toggle" type="button" aria-expanded="false" aria-controls="fx-live-preview" hidden>Terminal preview</button>
+      <section id="fx-live-preview" aria-labelledby="fx-live-preview-toggle" hidden>
+        <small>Screen output may contain sensitive information. It is not a transcript and cannot accept input.</small>
+        <p id="fx-live-preview-status"></p>
+        <pre id="fx-live-preview-text" aria-label="Read-only terminal output" tabindex="0" hidden></pre>
+      </section>
     </section>
     <section class="operation-card pod-picker"><p id="pod-connection"></p><button id="change-instance" type="button">Change instance…</button><section id="pod-start-controls" class="seat-start-panel" aria-label="Start seats in selected pod" hidden><h3 id="seat-start-heading">Start seats</h3><p id="seat-start-status" role="status"></p><div id="seat-start-connection" hidden><p>This pod uses a different instance. Connecting changes plugin routing only.</p><button id="seat-start-connect" type="button">Use observed instance for operations</button></div><div id="seat-start-destination"></div><div id="seat-start-list" class="section-stack"></div></section><div class="toolbar"><button id="refresh-pods" type="button">Refresh pods</button><button id="open-observed-tui" type="button">Open TUI for this instance…</button></div><p id="pod-observation"></p><label class="check-label"><input id="auto-refresh" type="checkbox"> Auto refresh · every 1 minute</label><p id="auto-refresh-status" role="status">Off · observations are manual snapshots.</p><p id="observation-times"></p><p id="observation-stale" class="safety-note" hidden></p><div id="pod-error" class="plugin-message warning" role="status" hidden></div><details id="pod-connect-review" hidden><summary>Operation routing differs</summary><div><p class="safety-note">Operations are locked. Connecting changes plugin routing only.</p><button id="connect-pod-instance" type="button">Use this observed instance for operations</button></div></details></section>
     <details id="dashboard-terminal-destination" class="operation-card terminal-destination"><summary>Output workspace</summary><div id="dashboard-destination"></div></details>
     <section id="user-report-panel" class="operation-card" aria-label="Reports for you"><h2>Reports for you</h2><p id="user-report-context"></p><label for="reporting-seat">Reporting seat</label><select id="reporting-seat"><option value="">Select a reporting seat in this rig</option></select><button id="load-user-reports" type="button">Load stored reports</button><details><summary>Declared request sources and provenance</summary><label for="user-report-sources">Exact external source addresses, comma separated</label><input id="user-report-sources" maxlength="1000"><small>Defaults: user@external and orca-gui@external. Source labels are not verified identities.</small><ul id="user-report-notes"></ul></details><p id="user-report-status" role="status"></p><div id="user-report-error" class="plugin-message warning" hidden></div><div id="user-report-list" class="section-stack"></div></section>
     <div id="dashboard-actions" class="section-stack">
-      <section class="operation-card"><h2 id="selected-pod-heading">Selected pod seats · manual snapshot</h2><p id="dashboard-daemon"></p><div class="toolbar"><button id="refresh-seats" type="button">Refresh selected pod snapshot</button><label class="check-label"><input id="seat-read-only" type="checkbox" checked> Read-only seat view</label></div><small>Read-only limits the terminal view, not agent tools.</small><div id="live-seats" class="section-stack"></div></section>
+      <section class="operation-card"><h2 id="selected-pod-heading">Selected pod seats · manual snapshot</h2><p id="dashboard-daemon"></p><div class="toolbar"><button id="refresh-seats" type="button">Refresh selected pod snapshot</button></div><div id="live-seats" class="section-stack"></div></section>
       <details class="operation-card"><summary>Register a task</summary><div class="section-stack"><label for="task-recipient">Task recipient</label><select id="task-recipient"></select><label for="task-summary">Task title</label><input id="task-summary" maxlength="200"><label for="task-body">Task body</label><textarea id="task-body" maxlength="4000" rows="4"></textarea><p class="safety-note">Tasks may invoke models and edit files. Omit secrets; check the request ID before retrying.</p><button type="button" data-operation="create-task">Review durable task</button></div></details>
     </div>
   </section>

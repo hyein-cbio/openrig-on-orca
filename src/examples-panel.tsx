@@ -55,13 +55,6 @@ async function reveal() {
 async function refresh() {
   await perform(async () => { set(seats, []); set(seats, (await plugin.request('seats.list')).seats) })
 }
-async function attach(key: string) {
-  await perform(async () => {
-    const result = await plugin.request('seat.attach', { key, workspaceId: read(workspace), readOnly: true })
-    set(receipt, result)
-    set(notice, 'Created a read-only seat view. Closing the tab only detaches; it does not stop the team.')
-  })
-}
 export function setup(ctx: PanelContext) {
   void Promise.all([plugin.request('environment.scan', undefined, { signal: ctx.signal }), plugin.request('examples.list', undefined, { signal: ctx.signal })])
     .then(([next, examples]) => { if (!ctx.signal.aborted) { set(state, next); set(records, examples.examples) } })
@@ -133,9 +126,7 @@ export default function ExampleWindow() {
         {!read(records).length && <Text muted>No examples created in this OpenRig instance yet.</Text>}
         {read(records).map(record => <Card key={record.id} title={record.kind === 'demo' ? 'Terminal demo · simulation only' : `${record.kind} · real-agent template`}>
           <Stack gap="sm"><Code>{record.specPath}</Code>
-            {read(seats).filter(s => s.rigName === record.rigName).map(seat => <Row key={seat.key} justify="between" wrap>
-              <Text>{seat.logicalId} · {seat.status}</Text><Button size="sm" disabled={locked || seat.status !== 'running'} onPress={() => attach(seat.key)}>Open {seat.logicalId} view</Button>
-            </Row>)}
+            {read(seats).filter(s => s.rigName === record.rigName).map(seat => <Text key={seat.key}>{seat.logicalId} · {seat.status}</Text>)}
             {record.kind === 'demo'
               ? <Button size="sm" tone="warning" variant="outline" disabled={locked} onPress={() => prepare('stop-example', record.id)}>Prepare stop demo</Button>
               : <Button size="sm" disabled={locked || !env?.snapshot.ready} onPress={() => prepare('launch-example', record.id)}>Preview real team launch</Button>}
@@ -143,7 +134,7 @@ export default function ExampleWindow() {
         </Card>)}
       </Stack>
     </Card>
-    <Callout title="View lifetime is not team lifetime"><Text>Orca owns the view. OpenRig owns the team. tmux stays required. Closing this example panel, or a seat tab, never means stopping a team.</Text></Callout>
+    <Callout title="Closing this panel does not stop a team"><Text>OpenRig owns the team and requires tmux.</Text></Callout>
     </Stack>}
   </Box>
 }

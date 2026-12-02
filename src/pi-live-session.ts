@@ -1,14 +1,16 @@
 import { fail } from './runtime.mjs'
-import { samePiIdentity } from './pi-html-export.mjs'
+import { samePiIdentity } from './pi-live-source.mjs'
 import { readPiLiveTail, type PiLiveCursor } from './pi-live-tail'
 import type { PiLiveBatch } from './protocol'
 
 const LEASE_MS = 45_000
 const MAX_VIEWERS = 8
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)
-const closed = () => fail('pi_live_closed', 'Live Pi stopped. Open it again to verify the selected seat.')
+const closed = () => fail('pi_live_closed', 'Live Agent stopped. Open it again to verify the selected seat.')
 type Identity = Parameters<typeof readPiLiveTail>[0]
-interface BoundSource { initial: Identity | null; resolve: (signal: AbortSignal) => Promise<Identity | null>; assertCurrent?: () => void }
+interface PiSource { initial: Identity | null; resolve: (signal: AbortSignal) => Promise<Identity | null>; assertCurrent?: () => void }
+interface FxSource { readFx: (signal: AbortSignal, preview: boolean) => Promise<Omit<PiLiveBatch, 'id'>> }
+type BoundSource = PiSource | FxSource
 interface Slot { id: string; cancel: AbortController; source?: BoundSource; history?: Identity; cursor: PiLiveCursor | null; expires: number; busy: boolean }
 
 // The bridge never gets a path or an offset. A caller may hold only its own
@@ -30,7 +32,7 @@ export class PiLiveSessions {
     this.prune()
     const existing = this.sessions.get(panel)
     if (existing) this.drop(panel, existing)
-    if (this.sessions.size >= MAX_VIEWERS) throw fail('pi_live_busy', 'Close another Live Pi view before opening a new one.')
+    if (this.sessions.size >= MAX_VIEWERS) throw fail('pi_live_busy', 'Close another Live Agent view before opening a new one.')
     const slot: Slot = { id, cancel: new AbortController(), cursor: null, expires: this.now() + LEASE_MS, busy: true }
     this.sessions.set(panel, slot)
     try {
@@ -42,14 +44,14 @@ export class PiLiveSessions {
       this.drop(panel, slot); throw closed()
     } finally { slot.busy = false }
   }
-  async read(panel: string, id: unknown, signal: AbortSignal): Promise<PiLiveBatch> {
+  async read(panel: string, id: unknown, signal: AbortSignal, preview = false): Promise<PiLiveBatch> {
     if (signal.aborted) throw closed()
     this.prune()
     const slot = this.sessions.get(panel)
     if (!validId(id) || !slot || slot.id !== id || !slot.source) throw closed()
-    if (slot.busy) throw fail('pi_live_busy', 'A Live Pi read is already in progress.')
+    if (slot.busy) throw fail('pi_live_busy', 'A Live Agent read is already in progress.')
     slot.busy = true
-    try { return await this.batch(slot, AbortSignal.any([slot.cancel.signal, signal]), false) }
+    try { return await this.batch(slot, AbortSignal.any([slot.cancel.signal, signal]), false, preview) }
     catch { this.drop(panel, slot); throw closed() }
     finally { slot.busy = false }
   }
@@ -60,13 +62,19 @@ export class PiLiveSessions {
   }
   private waitForHistory(slot: Slot, signal: AbortSignal): PiLiveBatch {
     signal.throwIfAborted()
-    slot.source?.assertCurrent?.()
+    if (slot.source && 'resolve' in slot.source) slot.source.assertCurrent?.()
     slot.history = undefined; slot.cursor = null; slot.expires = this.now() + LEASE_MS
     return { id: slot.id, events: [], skippedRecords: 0, omittedHistory: false, more: false, waiting: true }
   }
-  private async batch(slot: Slot, signal: AbortSignal, starting: boolean): Promise<PiLiveBatch> {
+  private async batch(slot: Slot, signal: AbortSignal, starting: boolean, preview = false): Promise<PiLiveBatch> {
     const source = slot.source!
     signal.throwIfAborted()
+    if ('readFx' in source) {
+      const batch = await source.readFx(signal, !starting && preview)
+      signal.throwIfAborted()
+      slot.expires = this.now() + LEASE_MS
+      return { ...batch, id: slot.id }
+    }
     const history = starting ? source.initial : await source.resolve(signal)
     if (!history) return this.waitForHistory(slot, signal)
     const unchanged = slot.history && samePiIdentity(slot.history, history)

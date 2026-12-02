@@ -361,19 +361,6 @@ sandbox: try {
   assert.equal(JSON.stringify(userReports).includes('INTERNAL_RESOLUTION_FIXTURE'), false)
   observedPodFixture = { pod: observedPod, seats: inventory.seats.filter(s => s.rigId === observedPod.rigId && s.podId === observedPod.podId), observedAt: inventory.observedAt, relations, reportPreview, userReports }
   check('pod-inventory', 'Real CLI projected rig/pod identities for both terminal-only seats from the explicitly configured private instance')
-  for (const seat of demoSeats) {
-    const attached = await request('seat.attach', { key: seat.key, workspaceId: workspace.id, readOnly: true })
-    terminalId = attached.terminalId
-    await until(async () => {
-      const screen = await orca(['terminal', 'read', '--terminal', terminalId, '--screen'])
-      assert.match(JSON.stringify(screen.result), /SIMULATION ONLY/)
-    })
-    await orca(['terminal', 'close', '--terminal', terminalId])
-    terminalId = null
-    assert.equal((await request('seats.list')).seats.find(s => s.key === seat.key)?.status, 'running')
-  }
-  check('seat-attached', 'Both example roles rendered prerecorded simulation output in actual Orca PTYs')
-  check('detach-preserves-seat', 'Closing Orca views leaves both tmux seats running')
   const stop = await request('setup.prepare', { action: 'stop-example', workspaceId: workspace.id, exampleId: demo.plan.example.id })
   await request('setup.execute', { planId: stop.id, workspaceId: workspace.id })
   await until(async () => {
@@ -538,18 +525,50 @@ sandbox: try {
   assert.equal(await evaluate('JSON.stringify(!document.getElementById("user-report-error").hidden && document.getElementById("user-report-status").textContent.includes("older retained snapshot"))'), true)
   check('user-report-cards', 'Private native external-request resolutions render as inert bounded report cards with source IDs, plain original text, expansion and stale/error labels; peer tasks and SVG exports contain no report body')
   browserStep = 'user-report-controls'
-  // A separate realm runs the shipped controller and actual DOM handlers, without
-  // replacing the personal plugin or forwarding a mutation through the test bridge; message receipts are simulated.
+  // The shipped controller and DOM handlers run against an isolated synthetic bridge.
+  // This does not invoke the worker or launch agents; real Pi reconnect has its own lane above.
   const controlEnvironment = await request('environment.scan')
   const messageId = `qitem-orca-${'f'.repeat(32)}`, requestFixture = { id: messageId, ...messageRequest('Fixture-only message; never send', messageId) }
-  const piExportId = 'c'.repeat(32), piReceipt = { kind: 'pi-html', id: piExportId, workspaceId: workspace.id, file: '/fixture/pi-html/report.html', session: observedPodFixture.seats[0].session, sessionId: 'pi-session-fixture', snapshotAt: Date.now(), bytes: 2000, omittedTailBytes: 0, browser: 'unverified', detail: 'Fixture HTML exported; no Native session was read' }
-  const piPlan = { id: 'pi-html-controls-fixture', action: 'export-pi-html', workspaceId: workspace.id, title: 'Review Pi HTML fixture', command: 'Fixture export only', source: 'https://pi.dev', writes: ['/fixture/pi-html'], warnings: [], piExport: { target: { session: piReceipt.session }, native: { file: '/fixture/Native Pi history #.jsonl', sessionId: piReceipt.sessionId }, exporter: { path: '/fixture/Pi CLI' }, directory: '/fixture/pi-html' } }
+  const [demoPiSeat, demoFxSeat] = observedPodFixture.seats
+  const piSeat = { ...demoPiSeat, runtime: 'pi', status: 'exited', lifecycle: 'exited', activity: 'unknown', attention: false }
+  const fxSeat = { ...demoFxSeat, runtime: 'fx', status: 'running', lifecycle: 'running', activity: 'idle', attention: false }
+  const codexSeat = { ...fxSeat, key: JSON.stringify([fxSeat.rigId, 'fixture-codex']), runtime: 'codex', logicalId: 'fixture-codex', session: 'fixture-codex@dev' }
+  const liveSeats = [piSeat, fxSeat, codexSeat]
+  const fxPreviewText = '<em>Fixture screen</em> · read only'
   const controlHtml = (await readFile(path.join(stage, 'src/visualizer/plugin.html'), 'utf8')).replace(/(src|href)="([^"]+)"/g, (_, attribute, value) => `${attribute}="${new URL(value, new URL('/visualizer/plugin.html', preview.url)).href}"`)
   await evaluate(`(()=>{
     const frame=document.createElement('iframe');frame.id='report-controls-fixture';frame.style.cssText='position:fixed;top:10px;left:10px;width:900px;height:900px;z-index:2000;background:white';document.body.append(frame);const d=frame.contentDocument;d.open();
     const catalog=${JSON.stringify(inventory)},reports=${JSON.stringify(observedPodFixture.userReports)},relations=${JSON.stringify(relations)},environment=${JSON.stringify(controlEnvironment)},consolePlan=${JSON.stringify(consoleReview)};const configuredConnection={...catalog.connection,source:'configured',home:'/fixture/configured-openrig',key:'9'.repeat(64)};catalog.connection.source='tui';
     window.reportControlProbe={calls:[],fail:false};const probe=window.reportControlProbe;
-    frame.contentWindow.orca={plugin:{request:async(name,input)=>{probe.calls.push({name,input});if(name==='environment.scan')return environment;if(name==='examples.list')return {examples:[]};if(name==='pods.list'&&probe.offline)throw Error('Offline fixture');if(name==='instance.inspect'){const pending=input.source==='tui'&&!input.tuiPort;return {source:input.source,home:input.source==='tui'?'/fixture/.openrig':configuredConnection.home,port:pending?'':input.tuiPort||catalog.connection.port,portRequired:probe.offline&&input.source==='tui',key:(input.source==='configured'?'c':pending?'d':'e').repeat(64),status:probe.offline?(pending?'port-required':'startable'):'blocked',detail:pending?'Enter the exact local port':'Fixture status'};}if(name==='setup.prepare'&&input.action==='start-daemon')return {id:'fixture-daemon-start',action:'start-daemon',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Start selected daemon',source:'https://openrig.dev',command:'Fixture review --no-kernel',writes:[],warnings:[],daemon:{source:input.daemonSource,home:'/fixture/.openrig',port:input.tuiPort,database:'/fixture/.openrig/openrig.sqlite',cli:'/fixture/rig',node:'/fixture/node',version:'0.7.13'}};if(name==='pods.list')return {...catalog,seats:probe.startFixture?catalog.seats.map(s=>({...s,runtime:s.key===probe.startSeatKey?'pi':'modal-pi-middle',status:probe.messageFixture&&s.key===probe.startSeatKey?'running':'detached',lifecycle:probe.messageFixture&&s.key===probe.startSeatKey?'running':'detached',activity:probe.messageFixture&&s.key===probe.startSeatKey?'idle':'unknown',attention:false})):catalog.seats,connection:{...(input.source==='configured'?configuredConnection:catalog.connection),matchesConfigured:probe.startFixture?probe.routingMatches:catalog.connection.matchesConfigured}};if(name==='pods.edges')return relations;if(name==='seat.report')return {status:'none',detail:'Read-only fixture'};if(name==='setup.prepare'&&input.action==='export-pi-html')return {...${JSON.stringify(piPlan)},expires:Date.now()+60000,workspaceId:input.workspaceId};if(name==='setup.execute'&&input.planId==='pi-html-controls-fixture')return ${JSON.stringify(piReceipt)};if(name==='pi-html.open'&&input.id===${JSON.stringify('c'.repeat(32))})return {...${JSON.stringify(piReceipt)},browser:'opened',browserPageId:'fixture-browser'};if(name==='setup.prepare'&&input.action==='send-message'){const seat=catalog.seats.find(s=>s.key===input.seatKey);return {id:'message-controls-fixture',action:'send-message',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Review fixture message',command:'Fixture review only; never send',source:'https://openrig.dev',writes:[],warnings:['Sending can invoke a model'],instruction:{key:seat.key,session:seat.session,runtime:'pi',text:input.message,completion:${JSON.stringify(requestFixture.completion)}},queueTask:{...${JSON.stringify(requestFixture)},destination:seat.session,key:seat.key,runtime:'pi',bodyFile:'/fixture/body.txt'}};}if(name==='setup.execute'&&input.planId==='message-controls-fixture')return {terminalId:'term_message_fixture',task:{id:${JSON.stringify(messageId)},destination:catalog.seats.find(s=>s.key===probe.startSeatKey).session,registration:'unverified',state:'unknown',detail:'Fixture-only request receipt'}};if(name==='task.check'&&input.id===${JSON.stringify(messageId)}){const body='Stored fixture answer <img src=x onerror=alert(1)>',bytes=new TextEncoder().encode(body).length;return {id:input.id,destination:catalog.seats.find(s=>s.key===probe.startSeatKey).session,registration:'verified',state:'done',detail:'Fixture stored result',resolution:{body,bytes,totalBytes:bytes,truncated:false}};}if(name==='setup.prepare'&&input.action==='launch-seat'){const seat=catalog.seats.find(s=>s.key===input.seatKey);if(!seat)throw Error('Unknown fixture seat');return {id:'seat-start-controls-fixture',action:'launch-seat',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Start selected fixture seat',command:'Fixture review only; no execution',source:'https://openrig.dev',writes:[],warnings:['Agent startup may invoke models'],seatLaunch:{...seat,runtime:'pi',status:'detached',lifecycle:'detached'}};}if(name==='setup.prepare'&&input.action==='console')return {...consolePlan,id:'tui-controls-fixture',expires:Date.now()+60000,workspaceId:input.workspaceId,console:{...consolePlan.console,...(input.consoleSource==='configured'?configuredConnection:catalog.connection)}};if(name==='user.reports')return probe.fail?{...reports,status:'unverified',reports:[]}:reports;throw Error('No mutation is available in the fixture bridge');}}};
+    const liveSeats=${JSON.stringify(liveSeats)}, livePodKey=${JSON.stringify(observedPodFixture.pod.key)};
+    const liveInventory=()=>({
+      seats:[...catalog.seats.filter(seat=>!liveSeats.some(live=>live.key===seat.key)),...liveSeats],
+      pods:catalog.pods.map(pod=>pod.key===livePodKey?{...pod,seatCount:liveSeats.length}:pod)
+    });
+    const liveBatch=(id,events=[])=>({id,events,omittedHistory:false,skippedRecords:0,more:false,activity:'working'});
+    frame.contentWindow.orca={plugin:{request:async(name,input)=>{probe.calls.push({name,input});if(name==='environment.scan')return environment;if(name==='examples.list')return {examples:[]};if(name==='pods.list'&&probe.offline)throw Error('Offline fixture');if(name==='instance.inspect'){const pending=input.source==='tui'&&!input.tuiPort;return {source:input.source,home:input.source==='tui'?'/fixture/.openrig':configuredConnection.home,port:pending?'':input.tuiPort||catalog.connection.port,portRequired:probe.offline&&input.source==='tui',key:(input.source==='configured'?'c':pending?'d':'e').repeat(64),status:probe.offline?(pending?'port-required':'startable'):'blocked',detail:pending?'Enter the exact local port':'Fixture status'};}if(name==='setup.prepare'&&input.action==='start-daemon')return {id:'fixture-daemon-start',action:'start-daemon',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Start selected daemon',source:'https://openrig.dev',command:'Fixture review --no-kernel',writes:[],warnings:[],daemon:{source:input.daemonSource,home:'/fixture/.openrig',port:input.tuiPort,database:'/fixture/.openrig/openrig.sqlite',cli:'/fixture/rig',node:'/fixture/node',version:'0.7.13'}};if(name==='pods.list'){
+      const seats=probe.startFixture?catalog.seats.map(seat=>{
+        const pi=seat.key===probe.startSeatKey, running=probe.messageFixture&&pi;
+        return {...seat,runtime:pi?'pi':'modal-pi-middle',status:running?'running':'detached',lifecycle:running?'running':'detached',activity:running?'idle':'unknown',attention:false};
+      }):catalog.seats;
+      return {...catalog,...(probe.liveControlFixture?liveInventory():{seats}),connection:{...(input.source==='configured'?configuredConnection:catalog.connection),matchesConfigured:probe.startFixture?probe.routingMatches:catalog.connection.matchesConfigured}};
+    }
+    if(name==='pods.edges')return probe.liveControlFixture?{...relations,memberKeys:liveSeats.map(seat=>seat.key)}:relations;
+    if(probe.liveControlFixture&&name==='pi-live.start'){
+      if(probe.activeFollow||!/^[a-f0-9]{32}$/.test(input.id))throw Error('Invalid fixture follow ID');
+      probe.activeFollow=input.id;
+      return liveBatch(input.id,[{key:'fx-fixture-reply',kind:'assistant',title:'fx',text:'Completed Fx fixture turn'}]);
+    }
+    if(probe.liveControlFixture&&name==='pi-live.read'){
+      if(input.id!==probe.activeFollow)throw Error('Fixture read must name the active follow');
+      const batch=liveBatch(input.id);
+      return input.preview===true?{...batch,terminal:{text:${JSON.stringify(fxPreviewText)},truncated:false}}:batch;
+    }
+    if(probe.liveControlFixture&&name==='pi-live.stop'){
+      if(input.id!==probe.activeFollow)throw Error('Fixture stop must name the active follow');
+      probe.activeFollow=null;return {stopped:true};
+    }
+    if(name==='seat.report')return {status:'none',detail:'Read-only fixture'};if(name==='setup.prepare'&&input.action==='send-message'){const seat=catalog.seats.find(s=>s.key===input.seatKey);return {id:'message-controls-fixture',action:'send-message',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Review fixture message',command:'Fixture review only; never send',source:'https://openrig.dev',writes:[],warnings:['Sending can invoke a model'],instruction:{key:seat.key,session:seat.session,runtime:'pi',text:input.message,completion:${JSON.stringify(requestFixture.completion)}},queueTask:{...${JSON.stringify(requestFixture)},destination:seat.session,key:seat.key,runtime:'pi',bodyFile:'/fixture/body.txt'}};}if(name==='setup.execute'&&input.planId==='message-controls-fixture')return {terminalId:'term_message_fixture',task:{id:${JSON.stringify(messageId)},destination:catalog.seats.find(s=>s.key===probe.startSeatKey).session,registration:'unverified',state:'unknown',detail:'Fixture-only request receipt'}};if(name==='task.check'&&input.id===${JSON.stringify(messageId)}){const body='Stored fixture answer <img src=x onerror=alert(1)>',bytes=new TextEncoder().encode(body).length;return {id:input.id,destination:catalog.seats.find(s=>s.key===probe.startSeatKey).session,registration:'verified',state:'done',detail:'Fixture stored result',resolution:{body,bytes,totalBytes:bytes,truncated:false}};}if(name==='setup.prepare'&&input.action==='launch-seat'){const seat=catalog.seats.find(s=>s.key===input.seatKey);if(!seat)throw Error('Unknown fixture seat');return {id:'seat-start-controls-fixture',action:'launch-seat',expires:Date.now()+60000,workspaceId:input.workspaceId,title:'Start selected fixture seat',command:'Fixture review only; no execution',source:'https://openrig.dev',writes:[],warnings:['Agent startup may invoke models'],seatLaunch:{...seat,runtime:'pi',status:'detached',lifecycle:'detached'}};}if(name==='setup.prepare'&&input.action==='console')return {...consolePlan,id:'tui-controls-fixture',expires:Date.now()+60000,workspaceId:input.workspaceId,console:{...consolePlan.console,...(input.consoleSource==='configured'?configuredConnection:catalog.connection)}};if(name==='user.reports')return probe.fail?{...reports,status:'unverified',reports:[]}:reports;throw Error('No mutation is available in the fixture bridge');}}};
     d.write(${JSON.stringify(controlHtml)});d.close();return JSON.stringify(true);
   })()`)
   const controlDoc = `document.getElementById('report-controls-fixture').contentDocument`
@@ -607,17 +626,65 @@ sandbox: try {
   await evaluate(`(()=>{const d=${controlDoc},workspace=d.getElementById('plugin-workspace');workspace.value=${JSON.stringify(workspace.id)};workspace.dispatchEvent(new Event('change',{bubbles:true}));d.querySelector('#seat-start-list button').click();return JSON.stringify(true)})()`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('plugin-review').hidden)`), true))
   assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},call=window.reportControlProbe.calls.filter(c=>c.name==='setup.prepare').at(-1);return call.input.action==='launch-seat'&&call.input.seatKey===window.reportControlProbe.startSeatKey&&call.input.podKey===${JSON.stringify(observedPodFixture.pod.key)}&&call.input.instanceKey===${JSON.stringify(inventory.connection.key)}&&!d.getElementById('startup-consent').hidden&&!d.getElementById('startup-risk').checked&&d.getElementById('confirm-operation').disabled&&!window.reportControlProbe.calls.some(c=>c.name==='setup.execute'||c.name==='config.save'||c.name==='pods.connect');})())`), true)
-  check('seat-start-controls', 'Pod selection exposes per-seat start reviews below the diagram and Live Pi, above reports, with visible routing/workspace prerequisites at 274px; unsupported runtimes have no start button and risk consent remains required; no agent or mutation was executed')
-  await evaluate(`(()=>{const d=${controlDoc};d.getElementById('cancel-operation').click();d.querySelector('#live-seats [data-operation="export-pi-html"]').click();return JSON.stringify(true)})()`)
-  await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('plugin-review').hidden)`), true))
-  assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc},call=window.reportControlProbe.calls.filter(c=>c.name==='setup.prepare').at(-1);return d.querySelectorAll('#live-seats [data-operation="export-pi-html"]').length===1&&call.input.action==='export-pi-html'&&call.input.seatKey===window.reportControlProbe.startSeatKey&&call.input.podKey===${JSON.stringify(observedPodFixture.pod.key)}&&call.input.instanceKey===${JSON.stringify(inventory.connection.key)}&&d.getElementById('review-target').textContent.includes('pi-session-fixture')&&d.getElementById('review-target').textContent.includes('Native Pi history #.jsonl')&&d.getElementById('confirm-operation').textContent==='Export HTML and open in Orca';})())`), true)
-  await evaluate(`JSON.stringify((${controlDoc}.getElementById('confirm-operation').click(),true))`)
-  await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('pi-html-result').hidden&&!${controlDoc}.getElementById('pi-html-open').disabled)`), true))
-  await evaluate(`JSON.stringify((${controlDoc}.getElementById('pi-html-open').click(),true))`)
-  await until(async () => assert.equal(await evaluate(`JSON.stringify(window.reportControlProbe.calls.some(c=>c.name==='pi-html.open'&&c.input.id===${JSON.stringify(piExportId)}))`), true))
-  assert.equal(await evaluate(`JSON.stringify(window.reportControlProbe.calls.filter(c=>c.name==='setup.execute'&&c.input.planId==='pi-html-controls-fixture').length)`), 1)
-  check('pi-html-controls', 'Only the explicit Pi seat action prepares an exact instance/pod/seat export review; one simulated confirmation returns a private snapshot receipt and reopening uses only that export ID, never a second export or Native agent input')
-  await evaluate(`(()=>{const d=${controlDoc};window.reportControlProbe.messageFixture=true;window.reportControlProbe.messageNavigationCount=window.reportControlProbe.calls.length;d.getElementById('view-messages').click();const input=d.getElementById('instruction-text');input.value='Fixture-only message; never send';input.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify(true)})()`)
+  check('seat-start-controls', 'Pod selection exposes per-seat start reviews below the diagram and Live Agent, above reports, with visible routing/workspace prerequisites at 274px; unsupported runtimes have no start button and risk consent remains required; no agent or mutation was executed')
+  browserStep = 'live-agent-controls'
+  await evaluate(`(()=>{const d=${controlDoc};d.getElementById('cancel-operation').click();window.reportControlProbe.liveControlFixture=true;d.getElementById('refresh-pods').click();return JSON.stringify(true)})()`)
+  await until(async () => assert.deepEqual(await evaluate(`JSON.stringify((()=>{
+    const d=${controlDoc}, cards=[...d.querySelectorAll('#live-seats .seat-card')];
+    return {
+      seats:cards.map(card=>card.querySelector('.seat-activity').textContent.split('Runtime: ')[1]).sort(),
+      openers:[...d.querySelectorAll('#live-seats button')].filter(button=>button.textContent.trim()==='Open Live Agent'||button.hasAttribute('data-live-seat'))
+        .map(button=>({key:button.dataset.liveSeat,label:button.textContent.trim(),enabled:!button.disabled})).sort((a,b)=>a.key.localeCompare(b.key))
+    };
+  })())`), {
+    seats: ['codex', 'fx', 'pi'],
+    openers: [piSeat, fxSeat].map(seat => ({ key: seat.key, label: 'Open Live Agent', enabled: true })).sort((a, b) => a.key.localeCompare(b.key))
+  }))
+  for (const seat of [codexSeat, piSeat, fxSeat]) {
+    const eligible = seat.runtime !== 'codex'
+    await until(async () => assert.deepEqual(await evaluate(`JSON.stringify((()=>{
+      const d=${controlDoc}, label=${JSON.stringify(`Inspect ${seat.logicalId}`)};
+      const node=[...d.querySelectorAll('#diagram [role="button"]')].find(node=>node.getAttribute('aria-label')===label);
+      node?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      const live=d.getElementById('topology-pi-live');
+      return {runtime:d.getElementById('detail-runtime').textContent,visible:!live.hidden,key:live.hidden?null:live.dataset.liveSeat,enabled:!live.hidden&&!live.disabled};
+    })())`), { runtime: seat.runtime, visible: eligible, key: eligible ? seat.key : null, enabled: eligible }))
+  }
+  assert.deepEqual(await evaluate(`JSON.stringify(window.reportControlProbe.calls.filter(call=>call.name.startsWith('pi-live.')))`), [], 'Selecting a seat must not start a follow')
+  await evaluate(`JSON.stringify((${controlDoc}.getElementById('topology-pi-live').click(),true))`)
+  await until(async () => assert.equal(await evaluate(`JSON.stringify((()=>{
+    const d=${controlDoc};
+    return !d.getElementById('pi-live').hidden&&d.getElementById('pi-live-log').textContent.includes('Completed Fx fixture turn')&&/in progress/i.test(d.getElementById('pi-live-status').textContent);
+  })())`), true))
+  const startCalls = await evaluate(`JSON.stringify(window.reportControlProbe.calls.filter(call=>call.name==='pi-live.start'))`)
+  assert.equal(startCalls.length, 1)
+  const { id: followId, ...scope } = startCalls[0].input
+  assert.match(followId, /^[a-f0-9]{32}$/)
+  assert.deepEqual(scope, { runtime: 'fx', source: 'tui', instanceKey: inventory.connection.key, podKey: observedPodFixture.pod.key, seatKey: fxSeat.key, session: fxSeat.session })
+  const previewToggle = `${controlDoc}.getElementById('fx-live-preview-toggle')`
+  const readInputs = () => evaluate(`JSON.stringify(window.reportControlProbe.calls.filter(call=>call.name==='pi-live.read').map(call=>call.input))`)
+  assert.equal(await evaluate(`JSON.stringify(!${previewToggle}.hidden&&${previewToggle}.getAttribute('aria-expanded')==='false')`), true)
+  assert.equal((await readInputs()).some(input => input.preview === true), false, 'A collapsed preview must not request capture')
+  await evaluate(`JSON.stringify((${previewToggle}.click(),true))`)
+  await until(async () => assert.equal(await evaluate(`JSON.stringify((()=>{
+    const out=${controlDoc}.getElementById('fx-live-preview-text');
+    return ${previewToggle}.getAttribute('aria-expanded')==='true'&&out.textContent===${JSON.stringify(fxPreviewText)}&&!out.querySelector('em');
+  })())`), true))
+  assert.deepEqual((await readInputs()).find(input => input.preview === true), { id: followId, preview: true })
+  const readsBeforeCollapse = await evaluate(`(()=>{
+    const count=window.reportControlProbe.calls.filter(call=>call.name==='pi-live.read').length;
+    ${previewToggle}.click();return JSON.stringify(count);
+  })()`)
+  await until(async () => {
+    const reads = (await readInputs()).slice(readsBeforeCollapse)
+    assert.ok(reads.length > 0, 'Ordinary polling must continue when the preview closes')
+    assert.ok(reads.every(input => input.id === followId && input.preview !== true), 'Closed preview must stop requesting capture')
+  })
+  await evaluate(`JSON.stringify((${controlDoc}.getElementById('pi-live-close').click(),true))`)
+  await until(async () => assert.equal(await evaluate(`JSON.stringify(${controlDoc}.getElementById('pi-live').hidden&&window.reportControlProbe.calls.some(call=>call.name==='pi-live.stop'&&call.input.id===${JSON.stringify(followId)}))`), true))
+  check('live-agent-controls', 'The generated panel offers Live Agent on Pi and running Fx seat cards and topology, not Codex. A synthetic bridge verifies the exact Fx follow scope, activity, completed turn, opt-in plain-text preview and close; no worker or real Fx session was used')
+  browserStep = 'messages-controls'
+  await evaluate(`(()=>{const d=${controlDoc};window.reportControlProbe.liveControlFixture=false;window.reportControlProbe.messageFixture=true;window.reportControlProbe.messageNavigationCount=window.reportControlProbe.calls.length;d.getElementById('view-messages').click();const input=d.getElementById('instruction-text');input.value='Fixture-only message; never send';input.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify(true)})()`)
   assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc};return d.querySelectorAll('[role="tab"]').length===3&&d.getElementById('view-messages').getAttribute('aria-selected')==='true'&&d.getElementById('dashboard-view').hidden&&!d.getElementById('messages-view').hidden&&d.getElementById('instruction-text').closest('[role="tabpanel"]').id==='messages-view'&&d.getElementById('task-body').closest('[role="tabpanel"]').id==='dashboard-view'&&d.getElementById('workspace-destination-control').parentElement.id==='messages-destination'&&d.getElementById('plugin-review').hidden&&window.reportControlProbe.calls.length===window.reportControlProbe.messageNavigationCount;})())`), true)
   await evaluate(`JSON.stringify((${controlDoc}.getElementById('messages-refresh').click(),true))`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(!${controlDoc}.getElementById('messages-refresh').disabled && [...${controlDoc}.getElementById('instruction-recipient').options].some(o=>o.value===window.reportControlProbe.startSeatKey&&!o.disabled))`), true))
@@ -692,7 +759,7 @@ sandbox: try {
     }
     if (previewPage) await cleanup('preview page', () => orca(['tab', 'close', '--page', previewPage]))
     if (previewServer) await cleanup('preview server', async () => { previewServer.closeAllConnections(); await new Promise(resolve => previewServer.close(resolve)) })
-    if (terminalId) await cleanup('seat view', () => orca(['terminal', 'close', '--terminal', terminalId]))
+    if (terminalId) await cleanup('standalone TUI terminal', () => orca(['terminal', 'close', '--terminal', terminalId]))
     if (frozenFixture && rig) await cleanup('frozen fixture', () => invoke(rig.file, [...rig.args, 'down', frozenFixture], { env: rigEnv }))
     if (fixtureStarted && rig) await cleanup('fixture', () => invoke(rig.file, [...rig.args, 'down', rigName], { env: rigEnv }))
     const stopDaemon = () => cleanup('daemon', async () => {

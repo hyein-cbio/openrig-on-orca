@@ -9,8 +9,13 @@ export function managedAgent(seat) {
     typeof seat.rigName === 'string' && seat.rigName.trim().toLowerCase() !== 'kernel' &&
     ['claude-code', 'codex', 'pi'].includes(seat.runtime))
 }
-export function canExportPiSeat(seat) {
-  return managedAgent(seat) && seat.runtime === 'pi' && typeof seat.session === 'string' && seat.session.length <= 200 && /^[a-zA-Z0-9][a-zA-Z0-9._-]*@[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(seat.session)
+const canonicalSession = value => typeof value === 'string' && value.length <= 200 && /^[a-zA-Z0-9][a-zA-Z0-9._-]*@[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value)
+export function canFollowPiSeat(seat) {
+  return managedAgent(seat) && seat.runtime === 'pi' && canonicalSession(seat.session)
+}
+export function canFollowFxSeat(seat) {
+  return Boolean(seat && seat.runtime === 'fx' && seat.status === 'running' && seat.rigNameKnown !== false && identifier(seat.rigId) && identifier(seat.logicalId) &&
+    typeof seat.rigName === 'string' && seat.rigName.trim().toLowerCase() !== 'kernel' && canonicalSession(seat.session))
 }
 export function canStartSeat(seat) {
   return managedAgent(seat) && !seat.attention && seat.lifecycle !== 'running' && seat.lifecycle !== 'attention_required' &&

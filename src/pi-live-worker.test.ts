@@ -11,7 +11,7 @@ import type { PiLiveBatch } from './protocol'
 
 const record = (type: string, rest: object) => JSON.stringify({ type, ...rest }) + '\n'
 const entry = (text: string) => record('message', { message: { role: 'user', content: text } })
-test('loaded Live Pi worker follows verified changes only within the exact Native seat', async t => {
+test('loaded Live Agent worker follows verified changes only within the exact Native seat', async t => {
   const rig = process.env.OPENRIG_TEST_RIG
   if (!rig) { t.skip('Set OPENRIG_TEST_RIG to use the installed SQLite binding with a synthetic Native seat'); return }
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'orca-live-pi-worker-')))
@@ -50,7 +50,7 @@ test('loaded Live Pi worker follows verified changes only within the exact Nativ
     worker = await mountWorker(workerModule, { host })
     const inventory = await worker.request('pods.list', { source: 'configured' }), id = 'a'.repeat(32)
     const scope = { source: 'configured' as const, instanceKey: inventory.connection.key, podKey: inventory.pods[0].key, seatKey: inventory.seats[0].key, session }
-    await assert.rejects(worker.request('pi-live.start', { ...scope, session: 'changed@fixture', id }), /Live Pi stopped/)
+    await assert.rejects(worker.request('pi-live.start', { ...scope, session: 'changed@fixture', id }), /Live Agent stopped/)
     const initial = await worker.request('pi-live.start', { ...scope, id })
     assert.deepEqual(initial.events.map(e => e.text), ['EXACT SEAT'])
     assert.deepEqual(Object.keys(initial).sort(), ['events', 'id', 'more', 'omittedHistory', 'skippedRecords'])
@@ -81,20 +81,20 @@ test('loaded Live Pi worker follows verified changes only within the exact Nativ
     const rebound = await worker.request('pi-live.read', { id })
     assert.equal(rebound.reset, true); assert.deepEqual(rebound.events.map(e => e.text), ['NEW OCCUPANT'])
     await runner(replacement, 'wrong-header-id')
-    await assert.rejects(worker.request('pi-live.read', { id }), /Live Pi stopped/)
+    await assert.rejects(worker.request('pi-live.read', { id }), /Live Agent stopped/)
     await runner(replacement, 'replacement')
     await worker.request('pi-live.start', { ...scope, id })
     // A different durable node cannot inherit the lease even with the same visible labels.
     for (const table of ['nodes', 'bindings', 'sessions']) change(`UPDATE ${table} SET ${table === 'nodes' ? 'id' : 'node_id'}=?`, 'different-node')
-    await assert.rejects(worker.request('pi-live.read', { id }), /Live Pi stopped/)
+    await assert.rejects(worker.request('pi-live.read', { id }), /Live Agent stopped/)
     assert.deepEqual(await worker.request('pi-live.stop', { id }), { stopped: false })
     const daemonRecord = path.join(home, 'daemon.json'), recordBytes = await readFile(daemonRecord)
     await writeFile(daemonRecord, JSON.stringify({ host: '127.0.0.1', port: 17433, db: path.join(home, 'different.sqlite') }))
-    await assert.rejects(worker.request('pi-live.start', { ...scope, id }), /Live Pi stopped/)
+    await assert.rejects(worker.request('pi-live.start', { ...scope, id }), /Live Agent stopped/)
     await writeFile(daemonRecord, recordBytes)
     assert.deepEqual((await worker.request('pi-live.start', { ...scope, id })).events.map(e => e.text), ['NEW OCCUPANT'])
     await worker.request('config.save', config)
-    await assert.rejects(worker.request('pi-live.read', { id }), /Live Pi stopped/)
+    await assert.rejects(worker.request('pi-live.read', { id }), /Live Agent stopped/)
     assert.equal(host.callsOf('terminal.sendText').length, 0)
   } finally {
     try { await worker?.deactivate() } finally { await rm(root, { recursive: true, force: true }) }

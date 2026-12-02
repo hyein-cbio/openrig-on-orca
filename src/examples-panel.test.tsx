@@ -58,6 +58,21 @@ test('demo has a separate confirmation and sends only an immutable plan ID', asy
   assert.deepEqual(executed, { planId: 'demo-plan', workspaceId: 'workspace' })
   assert.deepEqual(panel.warnings, [])
 })
+
+test('refresh shows the seat status for the matching example only', async () => {
+  const example = { id: 'abcdef123456', kind: 'demo' as const, rigName: 'orca-example-demo-abcdef123456', directory: '/example', specPath: '/example/rig.yaml', configRoot: '/sandbox/openrig' }
+  const seat = { key: 'builder', rigId: 'example-rig', rigName: example.rigName, logicalId: 'builder', session: 'builder@example', runtime: 'terminal', status: 'running', attention: false, activity: 'idle' }
+  panel = await mount(module, { host: mockHost({ requests: {
+    'environment.scan': installed, 'examples.list': { examples: [example] },
+    'seats.list': { seats: [seat, { ...seat, key: 'outside', rigName: 'unrelated', logicalId: 'outside' }] }
+  } }) })
+  assert.equal(panel.find({ text: 'builder · running' }), null)
+  await panel.press({ text: 'Refresh example seats' })
+  assert.ok(panel.find({ text: 'builder · running' }))
+  assert.equal(panel.find({ text: 'outside · running' }), null)
+  assert.deepEqual(panel.errors, []); assert.deepEqual(panel.warnings, []); assert.deepEqual(panel.refusals, [])
+})
+
 test('accepted terminal receipt remains visible when the example list refresh fails', async () => {
   let lists = 0, executions = 0
   panel = await mount(module, { host: mockHost({ requests: {

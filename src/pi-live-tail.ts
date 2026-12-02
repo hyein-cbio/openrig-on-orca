@@ -13,7 +13,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 
 export interface PiLiveCursor { offset: number; skipping: boolean; anchor: string; size: number; mtime: number; ctime: number }
 type FileIdentity = { file: string; dev: string; ino: string }
-const changed = () => new Error('The Pi history changed while following it. Open Live Pi again to verify the seat.')
+const changed = () => new Error('The Pi history changed while following it. Open Live Agent again to verify the seat.')
 const bounded = (value: unknown, limit: number) => typeof value === 'string' ? value.length <= limit ? value : value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '') + '\n… excerpt' : ''
 const object = (value: unknown): { [name: string]: unknown } | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as { [name: string]: unknown } : undefined
 const blocks = (value: unknown) => Array.isArray(value) ? value.map(object) : []

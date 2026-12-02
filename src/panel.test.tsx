@@ -58,20 +58,17 @@ test('installed without agent permits daemon setup but leaves team launch disabl
   assert.deepEqual(panel.errors, [])
 })
 
-test('live seats are refreshed explicitly and seat views default to read-only', async () => {
-  let attached: unknown
+test('live seats are refreshed explicitly and show their current state', async () => {
   const seat = { key: '["rig","builder"]', rigId: 'rig', rigName: 'Demo', logicalId: 'builder', session: 'builder@demo', runtime: 'codex', status: 'running', attention: true, activity: 'waiting' }
   panel = await mount(panelModule, { host: mockHost({ requests: {
-    'environment.scan': ready, 'seats.list': { seats: [seat] },
-    'seat.attach': input => { attached = input; return { terminalId: 'seat-terminal' } }
+    'environment.scan': ready, 'seats.list': { seats: [seat] }
   } }) })
   await panel.select({ label: 'Destination Orca workspace' }, 'workspace')
   await panel.select({ label: 'OpenRig sections' }, 'teams')
+  assert.equal(panel.find({ text: 'Needs attention' }), null)
   await panel.press({ text: 'Refresh seats' })
   assert.ok(panel.find({ text: 'Needs attention' }))
-  await panel.press({ text: 'Open seat view' })
-  assert.deepEqual(attached, { key: seat.key, workspaceId: 'workspace', readOnly: true })
-  assert.ok(panel.find({ text: /Closing the view only detaches/ }))
+  assert.ok(panel.find({ text: 'codex · waiting' }))
   assert.deepEqual(panel.warnings, [])
   assert.deepEqual(panel.refusals, [])
 })

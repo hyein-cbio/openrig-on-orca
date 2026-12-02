@@ -1,12 +1,12 @@
-import { realpath, unlink } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildPlan, fingerprint, PlanStore } from './plans.mjs'
 import { stageAction } from './action-files.mjs'
 import { stageLaunchProgram } from './launch-review.mjs'
 import { createTerminalView, persistTerminalReceipt, revealTerminal } from './terminal-receipt.mjs'
-import { commandEnvironment, configFrom, daemonState, discover, fail, listInstructionSeats, listSeats, rigInvocation, shellCommand, run } from './runtime.mjs'
+import { configFrom, daemonState, discover, fail, listInstructionSeats, listSeats, run } from './runtime.mjs'
 import { canInstruct, instructionTextError } from './seat-instructions.mjs'
-import { canStartSeat, canQueueTask, canExportPiSeat, taskTextError, sameSeatDefinition } from './seat-tasks.mjs'
+import { canStartSeat, canQueueTask, canFollowPiSeat, canFollowFxSeat, taskTextError, sameSeatDefinition } from './seat-tasks.mjs'
 import { stageTaskBody, taskHash, validTaskId, checkTask } from './task-files.mjs'
 import { readPodInventory, connectedPodConfig, assertPodInstance, podConnection } from './pod-inventory.mjs'
 import { resolveTuiConsole, recheckTuiConsole } from './tui-console.mjs'
@@ -14,10 +14,11 @@ import { inspectDaemonTarget, resolveDaemonStart, recheckDaemonStart } from './d
 import { readUserReports } from './user-reports.mjs'
 import { readSeatReport } from './seat-reports.mjs'
 import { readPodRelations } from './pod-relations.mjs'
-import { preparePiExport, createPiExport, openPiExport, preparePiSource, readNativePiIdentity, samePiSeat } from './pi-html-export.mjs'
+import { preparePiSource, readNativePiIdentity, samePiSeat } from './pi-live-source.mjs'
+import { prepareFxLive } from './fx-live-source.mjs'
 import { PiLiveSessions } from './pi-live-session'
 import { podKeyOf, seatInPod } from './pods.mjs'
-import type { Config, ExampleRecord, Seat, Workspace, Snapshot, PiHtmlReceipt } from './protocol'
+import type { Config, ExampleRecord, PiLiveScope, Seat, Workspace, Snapshot } from './protocol'
 
 const CONFIG = 'config.v1'
 
@@ -40,12 +41,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!found || (found.hostId && found.hostId !== 'local')) throw fail('local_workspace_required', 'Choose an existing local Orca workspace; remote/WSL host bridging is not supported yet')
     return found
   }
-  async function piSeat(config: Config, snapshot: Snapshot, input: { exportSource?: 'tui' | 'configured'; instanceKey?: string; podKey?: string; seatKey?: string }, execute?: typeof run) {
-    if (!['tui', 'configured'].includes(input.exportSource || '') || typeof input.instanceKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.instanceKey) ||
-      typeof input.podKey !== 'string' || !input.podKey || input.podKey.length > 1000 || typeof input.seatKey !== 'string' || !input.seatKey || input.seatKey.length > 1000) throw fail('pi_seat_required', 'Select one Pi seat from Native topology.')
-    const catalog = await readPodInventory(config, snapshot, input.exportSource, execute)
+  async function liveSeat(config: Config, snapshot: Snapshot, input: PiLiveScope, execute: typeof run) {
+    const runtime = input.runtime ?? 'pi'
+    if (!['pi', 'fx'].includes(runtime) || !['tui', 'configured'].includes(input.source) || typeof input.instanceKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.instanceKey) ||
+      typeof input.podKey !== 'string' || !input.podKey || input.podKey.length > 1000 || typeof input.seatKey !== 'string' || !input.seatKey || input.seatKey.length > 1000) throw fail('live_seat_required', 'Select one supported seat from Native topology.')
+    const catalog = await readPodInventory(config, snapshot, input.source, execute)
     const pod = catalog.pods.find(p => p.key === input.podKey), seat = catalog.seats.find(s => s.key === input.seatKey && seatInPod(s, pod))
-    if (catalog.connection.key !== input.instanceKey || !pod || !seat || !canExportPiSeat(seat)) throw fail('pi_seat_changed', 'The selected Native Pi seat, pod or instance is unavailable or changed. No session was guessed.')
+    const supported = runtime === 'fx' ? canFollowFxSeat(seat) : canFollowPiSeat(seat)
+    if (catalog.connection.key !== input.instanceKey || !pod || !seat || !supported || seat.session !== input.session) throw fail('live_seat_changed', 'The selected Native seat, pod or instance is unavailable or changed. No session was guessed.')
     return { catalog, seat }
   }
   async function state() {
@@ -76,17 +79,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     assertRevision()
     const { snapshot, execute } = await observationTools(config, active)
-    const { catalog, seat } = await piSeat(config, snapshot, { ...input, exportSource: input.source }, execute)
-    if (seat.session !== input.session) throw fail('pi_live_changed', 'The selected Pi seat changed.')
-    const source = await preparePiSource(config, snapshot, catalog.connection, seat)
-    assertRevision()
-    const read = (signal: AbortSignal) => readNativePiIdentity(source, { signal, live: true })
-    const initial = await read(active)
+    const { catalog, seat } = await liveSeat(config, snapshot, input, execute)
     const verifyRoute = async () => {
       const current = await getConfig()
       if (JSON.stringify(current) !== stamp || (await podConnection(current, catalog.connection.source)).key !== catalog.connection.key) throw fail('pi_live_changed', 'The selected OpenRig instance changed.')
       assertRevision()
     }
+    if (input.runtime === 'fx') return prepareFxLive(config, snapshot, catalog.connection, seat, { verifyRoute, assertCurrent: assertRevision }, active)
+    const source = await preparePiSource(config, snapshot, catalog.connection, seat)
+    assertRevision()
+    const read = (signal: AbortSignal) => readNativePiIdentity(source, { signal, live: true })
+    const initial = await read(active)
     return { initial: initial.pending ? null : initial, assertCurrent: assertRevision, async resolve(signal) {
       await verifyRoute()
       signal.throwIfAborted()
@@ -97,7 +100,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return current.pending ? null : current
     } }
   }))
-  orca.panels.handle('pi-live.read', (input, { panel, signal }) => livePi.read(panel.id, input?.id, signal))
+  orca.panels.handle('pi-live.read', (input, { panel, signal }) => livePi.read(panel.id, input?.id, signal, input?.preview === true))
   orca.panels.handle('pi-live.stop', (input, { panel }) => livePi.stop(panel.id, input?.id))
   orca.panels.handle('pods.list', async (input, { signal }) => {
     const config = await getConfig(), { snapshot, execute } = await observationTools(config, signal)
@@ -124,19 +127,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('setup.prepare', async (input, { signal }) => {
     const config = await getConfig()
     const target = await workspace(input.workspaceId)
-    if (input.podKey !== undefined && input.action !== 'export-pi-html') await assertPodInstance(config, input.instanceKey)
-    const snapshot = input.action === 'export-pi-html'
-      ? await discover({ ...config, provider: 'none' })
-      : await discover(config, { checkProviders: !['start-daemon', 'console'].includes(input.action) })
+    if (input.podKey !== undefined) await assertPodInstance(config, input.instanceKey)
+    const snapshot = await discover(config, { checkProviders: !['start-daemon', 'console'].includes(input.action) })
     if (input.action === 'start-daemon' && (input.daemonSource === undefined ? Boolean(config.instanceHome) : !/^[a-f0-9]{64}$/.test(input.daemonKey || ''))) throw fail('daemon_target_required', 'Select and check the exact OpenRig instance in Preparation first.')
     const daemon = input.action === 'start-daemon' ? await resolveDaemonStart(config, snapshot, input.daemonSource ?? 'configured', input.tuiPort, input.daemonKey) : null
     const consoleTarget = input.action === 'console' ? await resolveTuiConsole(config, snapshot, input.consoleSource ?? 'configured', input.instanceKey) : null
-    let example, instructionSeat, piExport, piConnection
-    if (input.action === 'export-pi-html') {
-      const found = await piSeat(config, snapshot, input)
-      instructionSeat = found.seat; piConnection = found.catalog.connection
-      piExport = await preparePiExport(config, snapshot, piConnection, instructionSeat, { signal })
-    }
+    let example, instructionSeat
     if (input.action === 'send-instruction') {
       const problem = instructionTextError(input.message)
       if (problem) throw fail('invalid_instruction', problem)
@@ -157,8 +153,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       example = await orca.storage.get(`example:${input.exampleId}`)
     }
     if (input.podKey !== undefined && (typeof input.podKey !== 'string' || input.podKey.length > 1000 || !instructionSeat || podKeyOf(instructionSeat) !== input.podKey)) throw fail('pod_changed', 'The selected seat is not in the reviewed pod of this configured instance. Refresh pods; no operation was prepared.')
-    const plan = await buildPlan(input.action, daemon?.config || consoleTarget?.config || config, snapshot, target, { spec: input.spec, example, seat: instructionSeat, message: input.message, summary: input.summary, body: input.body, piExport, daemon: daemon?.scope }, { signal })
-    const scoped = input.podKey ? { ...plan, pod: { key: input.podKey, rigId: instructionSeat.rigId, podId: instructionSeat.podId, namespace: instructionSeat.podNamespace, instanceKey: input.instanceKey!, endpoint: piConnection?.endpoint || `http://127.0.0.1:${config.daemonPort}` } } : plan
+    const plan = await buildPlan(input.action, daemon?.config || consoleTarget?.config || config, snapshot, target, { spec: input.spec, example, seat: instructionSeat, message: input.message, summary: input.summary, body: input.body, daemon: daemon?.scope }, { signal })
+    const scoped = input.podKey ? { ...plan, pod: { key: input.podKey, rigId: instructionSeat.rigId, podId: instructionSeat.podId, namespace: instructionSeat.podNamespace, instanceKey: input.instanceKey!, endpoint: `http://127.0.0.1:${config.daemonPort}` } } : plan
     return plans.add(consoleTarget ? { ...scoped, console: consoleTarget.scope } : scoped, fingerprint(config, target))
   })
   orca.panels.handle('setup.execute', async (input, { signal }) => {
@@ -166,19 +162,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const target = await workspace(input.workspaceId)
     // Never accept a shell command supplied by the panel: consume the exact server-side plan.
     const plan = plans.consume(input.planId, fingerprint(config, target))
-    if (plan.pod && !plan.piExport) await assertPodInstance(config, plan.pod.instanceKey)
-    if (plan.piExport) {
-      const reviewed = plan.piExport
-      const found = await piSeat(config, await discover({ ...config, provider: 'none' }), { exportSource: reviewed.source, instanceKey: reviewed.instanceKey, podKey: plan.pod?.key, seatKey: reviewed.seatKey })
-      if (found.seat.session !== reviewed.target.session) throw fail('pi_seat_changed', 'The reviewed Pi session changed. Prepare a new export.')
-      const receipt = { ...await createPiExport(reviewed, { signal }), workspaceId: target.id } as PiHtmlReceipt
-      try { await orca.storage.set(`pi-html:${receipt.id}`, { ...receipt }) }
-      catch { return { ...receipt, recoverable: false, detail: 'HTML exported, but its ownership metadata could not be saved. Browser opening was not attempted; the private file path is shown below.' } }
-      if (signal.aborted) return receipt
-      const opened = await openPiExport(receipt)
-      try { await orca.storage.set(`pi-html:${receipt.id}`, { ...opened }) } catch { /* The file and accepted browser receipt remain valid. */ }
-      return opened as PiHtmlReceipt
-    }
+    if (plan.pod) await assertPodInstance(config, plan.pod.instanceKey)
     if (plan.action === 'start-daemon') {
       if (!plan.daemon) throw fail('daemon_target_required', 'Prepare a new instance-bound review.')
       await recheckDaemonStart(config, await discover(config, { checkProviders: false }), plan.daemon)
@@ -222,16 +206,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       ? await persistTerminalReceipt(orca.storage, `example:${plan.example.id}`, plan.example, accepted) : accepted
     return receipt
   })
-  orca.panels.handle('pi-html.open', async input => {
-    if (!/^[a-f0-9]{32}$/.test(input.id || '')) throw fail('pi_export_unowned', 'Choose an HTML export created by this plugin.')
-    const record = await orca.storage.get(`pi-html:${input.id}`)
-    const config = await getConfig()
-    if (!record || typeof record !== 'object' || Array.isArray(record) || record.kind !== 'pi-html' || record.id !== input.id || typeof record.workspaceId !== 'string' || record.root !== await realpath(config.root)) throw fail('pi_export_unowned', 'The saved export or its configured directory is unavailable.')
-    await workspace(record.workspaceId)
-    const result = await openPiExport(record)
-    try { await orca.storage.set(`pi-html:${input.id}`, { ...result }) } catch { /* Reopening is not repeated merely to repair secondary metadata. */ }
-    return result as PiHtmlReceipt
-  })
   orca.panels.handle('task.check', async input => {
     if (!validTaskId(input.id)) throw fail('task_unowned', 'Choose a task ID prepared by this plugin')
     const record = await orca.storage.get(`task:${input.id}`)
@@ -255,22 +229,5 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('seats.list', async () => {
     const config = await getConfig()
     return { seats: await listSeats(config, await discover(config)) }
-  })
-  orca.panels.handle('seat.attach', async input => {
-    const target = await workspace(input.workspaceId)
-    const config = await getConfig()
-    if (input.podKey !== undefined) await assertPodInstance(config, input.instanceKey)
-    const snapshot = await discover(config)
-    const seat = (await listSeats(config, snapshot)).find((s: Seat) => s.key === input.key)
-    if (input.podKey !== undefined && (typeof input.podKey !== 'string' || podKeyOf(seat) !== input.podKey)) throw fail('pod_changed', 'The seat is not in the selected pod. No view was opened.')
-    if (!seat || seat.status !== 'running') throw fail('seat_unavailable', 'Seat is no longer running. Refresh and recover it in OpenRig; it was not relaunched automatically.')
-    const rig = await rigInvocation(snapshot.tools.rig!, snapshot.tools.node!)
-    // Ask OpenRig to resolve its own tmux server. Never execute tmuxAttachCommand from JSON.
-    const args = [...rig.args, 'terminal', 'attach', ...(input.readOnly ? ['--read-only'] : []), '--', seat.session]
-    const command = shellCommand('/bin/sh', ['-c', `${commandEnvironment(config, snapshot)} exec ${shellCommand(rig.file, args)}`])
-    const staged = await stageAction(config.root, command)
-    const result = await createTerminalView(orca, target, `${seat.rigName} · ${seat.logicalId}`, staged.command)
-    // Persist logical identity, not tmux pane names. A new view can rebind after a seat restart.
-    return persistTerminalReceipt(orca.storage, `view:${JSON.stringify([target.id, seat.rigId, seat.logicalId])}`, { terminalId: result.terminalId, session: seat.session, openedAt: Date.now() }, result)
   })
 }

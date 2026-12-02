@@ -29,7 +29,7 @@ class Element {
   getAttribute(key) { return this.attributes.get(key) ?? null }
   removeAttribute(key) { this.attributes.delete(key) }
   addEventListener(name, listener) { const listeners = this.listeners.get(name) || []; listeners.push(listener); this.listeners.set(name, listeners) }
-  fire(type, key) { return (this.listeners.get(type) || []).map(listener => listener({ type, key, preventDefault() {}, target: this })) }
+  fire(type, key) { return (this.listeners.get(type) || []).map(listener => listener({ type, key, preventDefault() {}, target: this, currentTarget: this })) }
   click() { if (!this.disabled) return this.fire('click') }
   focus() { this.fire('focus') }
   scrollTo({ left, top }) { this.scrollLeft = Math.max(0, left); this.scrollTop = Math.max(0, top) }
@@ -88,7 +88,7 @@ export async function topologyClientFixture() {
     innerWidth: 1200, innerHeight: 900, TextEncoder, TextDecoder, console }, { filename: 'topology-client-fixture.cjs' })
   const ids = ['root', 'hub', ...Array.from({ length: 7 }, (_, i) => `worker${i}`)]
   const seats = ids.map(id => ({ key: JSON.stringify(['rig-fixture', id]), rigId: 'rig-fixture', rigName: 'Fixture', logicalId: id,
-    podId: 'pod-fixture', podNamespace: 'fixture', runtime: 'pi', model: 'fixture-model', status: 'running', activity: 'idle', attention: false }))
+    podId: 'pod-fixture', podNamespace: 'fixture', session: `${id}@fixture`, runtime: id === 'worker0' ? 'fx' : 'pi', model: 'fixture-model', status: 'running', activity: 'idle', attention: false }))
   const pod = podsFromSeats(seats)[0], key = id => seats.find(seat => seat.logicalId === id).key
   const relations = { podKey: pod.key, observedAt: 1000, status: 'complete', notes: [], edges: [
     { fromKey: key('root'), toKey: key('hub'), kind: 'delegates_to' },
@@ -100,7 +100,7 @@ export async function topologyClientFixture() {
     get svg() { return elements.get('diagram').querySelector('svg') },
     get nodes() { return elements.get('diagram').querySelectorAll('g.node') },
     exported, renderCalls, seats, relations,
-    piExportAction(action, available) { module.exports.setPiExportAction(action, available) },
+    piLiveAction(action, available) { module.exports.setPiLiveAction(action, available) },
     observe({ members = seats, status = 'complete', notes = [], stamp = 1000, instance = 'fixture-instance' } = {}) {
       module.exports.displayPodSnapshot(pod, members, stamp, { ...relations, status, notes, observedAt: stamp }, null, instance)
     },

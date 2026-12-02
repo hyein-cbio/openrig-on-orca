@@ -79,9 +79,9 @@ It does not edit a running profile DB, grant TCC permissions, enable provider tr
 3. The supported lane downloads pinned OpenRig via the plugin's install command in an actual Orca terminal; the latest lane uses its isolated, preinstalled npm release.
 4. Node/tmux and a real SQLite query work; provider remains `none`.
 5. The isolated daemon starts with no kernel or agent.
-6. The plugin itself creates its two-seat terminal-only example.
-7. Both seats show clearly labelled prerecorded simulation output in read-only Orca PTYs.
-8. Closing the views preserves the tmux seats.
+6. Standalone `rig tui` opens in an Orca PTY for the verified empty instance. Opening and closing it creates no seats and preserves the daemon.
+7. The plugin creates its two-seat terminal-only example and verifies both running seats through Native inventory.
+8. Read-only Native observations verify the demo pod and its declared relationship.
 9. A separately confirmed Stop demo action stops that recorded team.
 10. Claude-only and Codex-only templates are created; real OpenRig validates both RigSpecs and all AgentSpecs. No model process is launched.
 11. On the supported pin, OpenRig freezes both templates into integrity-checked bundles and generates declared-setting/uncertainty reviews. Mutating original role files does not change the archives.
@@ -188,7 +188,7 @@ Locally verified on macOS ARM64:
 - CircleCI CLI config validation.
 - Official DMG download, exact SHA-256, codesign/publisher and CLI version verification.
 - The actual CI worker on pinned Node 22.23.4 and 24.22.1 in a disposable committed source snapshot.
-- Node 22's full first-install, native Example Window, two-seat attach/detach/stop, template validation and cleanup path, with JUnit and artifact generation.
+- The earlier Node 22 run verified first install, the native Example Window, then-current demo view and stop checks, template validation and cleanup, with JUnit and artifact generation. This records an older product revision, not the current suite's coverage.
 - The new publication gate was run locally with the pinned Gitleaks binary against both candidate files and reachable history. Frozen launch/input-consent regressions and real terminal-only bundle execution are covered separately from paid-provider behavior.
 
 **This local evidence is not a hosted CircleCI pass.** The repository is now published and its CircleCI GitHub App connection has been inspected and aligned with the reference. Receiving a push and creating jobs is a separate checkpoint from successful managed-macOS execution. Inspect the actual revision's hosted job results before claiming that acceptance gate or making its checks mandatory.

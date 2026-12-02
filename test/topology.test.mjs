@@ -118,8 +118,18 @@ test('the unified HTML contains exactly three internal tabs and embeds topology 
   assert.ok(html.indexOf('id="task-body"') < html.indexOf('id="messages-view"'))
   assert.ok(html.indexOf('id="messages-destination"') > html.indexOf('id="instruction-text"'))
   assert.match(html, /aria-describedby="message-send-status"/)
+  assert.match(html, /id="pi-live-heading"[^>]*>Live Agent<\/h2>/)
+  assert.match(html, /id="pi-live-close"[^>]*>Close Live Agent<\/button>/)
+  assert.match(html, /id="topology-pi-live"[^>]*>Open Live Agent<\/button>/)
+  assert.match(html, /NATIVE PI \/ READ ONLY/)
   assert.equal(/<iframe|TOPOLOGY_CONTENT/.test(html), false)
   assert.match(html, /src="\.\/workspace\.mjs"/)
+})
+test('fx Terminal preview starts hidden with an explicit read-only disclosure', async () => {
+  const html = await readFile(path.join(root, 'src', 'plugin.html'), 'utf8')
+  assert.match(html, /<button id="fx-live-preview-toggle" type="button" aria-expanded="false" aria-controls="fx-live-preview" hidden>Terminal preview<\/button>/)
+  assert.match(html, /<section id="fx-live-preview" aria-labelledby="fx-live-preview-toggle" hidden>/)
+  assert.match(html, /<pre id="fx-live-preview-text"[^>]* hidden><\/pre>/)
 })
 test('loopback preview serves only static allowlisted assets and rejects uploads or private paths', async () => {
   const { server, url } = await startTopologyPreview()

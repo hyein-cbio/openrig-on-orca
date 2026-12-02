@@ -9,22 +9,23 @@ const $ = id => document.getElementById(id)
 const sourceObservers = new Set()
 const sourceChanged = kind => { hideReport(); for (const listener of sourceObservers) listener(kind) }
 export function observeTopologySource(listener) { sourceObservers.add(listener); return () => sourceObservers.delete(listener) }
-let piExportAction = null, piExportAvailable = () => false, piLiveAction = null, piLiveAvailable = () => false
-export function setPiExportAction(action, available) { piExportAction = action; piExportAvailable = available; updatePiExportControl() }
-export function setPiLiveAction(action, available) { piLiveAction = action; piLiveAvailable = available; updatePiExportControl() }
-function updatePiExportControl() {
-  const node = model?.nodes.find(n => n.key === selectedKey), button = $('topology-pi-export'), live = $('topology-pi-live')
-  const nativePi = model?.source === 'inventory' && node?.runtime === 'pi'
-  button.hidden = !(nativePi && piExportAction)
-  button.disabled = dirty || pendingRender || !node || !piExportAvailable(node.key)
-  button.title = button.disabled ? 'Select a local browser destination and a fresh Native Pi seat.' : 'Review a read-only Pi HTML snapshot'
-  live.hidden = !(nativePi && piLiveAction)
-  live.setAttribute('data-live-seat', node?.key || '')
-  live.disabled = dirty || pendingRender || !node || !piLiveAvailable(node.key)
-  live.title = live.disabled ? 'A visible panel and a verified Native Pi seat are required.' : 'Follow one Native Pi seat without sending any input'
+let piLiveAction = null, piLiveAvailable = () => false
+export function setPiLiveAction(action, available) { piLiveAction = action; piLiveAvailable = available; updatePiLiveControl() }
+function liveNode() {
+  const node = model?.source === 'inventory' && model.nodes.find(n => n.key === selectedKey)
+  return node && (node.runtime === 'pi' || node.runtime === 'fx') ? node : null
 }
-$('topology-pi-export').addEventListener('click', () => { const node = model?.nodes.find(n => n.key === selectedKey); if (!dirty && !pendingRender && model?.source === 'inventory' && node && piExportAction && piExportAvailable(node.key)) piExportAction(node.key) })
-$('topology-pi-live').addEventListener('click', event => { const node = model?.nodes.find(n => n.key === selectedKey); if (!dirty && !pendingRender && model?.source === 'inventory' && node && piLiveAction && piLiveAvailable(node.key)) piLiveAction(node.key, event.currentTarget) })
+function canOpenLive(node) { return Boolean(node && piLiveAction && !dirty && !pendingRender && piLiveAvailable(node.key)) }
+function updatePiLiveControl() {
+  const node = liveNode(), live = $('topology-pi-live')
+  const runtime = node?.runtime === 'fx' ? 'fx' : 'Pi'
+  live.hidden = !(node && piLiveAction)
+  live.setAttribute('data-live-seat', node?.key || '')
+  live.disabled = !canOpenLive(node)
+  live.textContent = 'Open Live Agent'
+  live.title = live.disabled ? `A visible panel and a verified Native ${runtime} seat are required.` : `Follow one Native ${runtime} seat without sending any input`
+}
+$('topology-pi-live').addEventListener('click', event => { const node = liveNode(); if (canOpenLive(node)) piLiveAction(node.key, event.currentTarget) })
 let reportReader = null, reportEpoch = 0, reportAnchor = null
 export function setReportReader(reader) { reportReader = typeof reader === 'function' ? reader : null; hideReport() }
 function hideReport() {
@@ -114,7 +115,7 @@ function details(node) {
   const shown = node && model?.source === 'inventory' ? { ...node, podId: node.podNamespace } : node
   for (const [element, field] of [['detail-pod', 'podId'], ['detail-role', 'role'], ['detail-runtime', 'runtime'], ['detail-model', 'model'], ['detail-reference', 'agentRef'], ['detail-lifecycle', 'status'], ['detail-activity', 'activity'], ['detail-attention', 'attention']]) $(element).textContent = shown?.[field] ?? '—'
   for (const item of selectable()) item.classList.toggle('selected', nodeId(item) === selected)
-  updatePiExportControl()
+  updatePiLiveControl()
 }
 function resize(next) {
   if (!svg) return
@@ -139,7 +140,7 @@ function clearGraph() {
 }
 function markDirty() {
   sourceChanged('yaml')
-  loadEpoch++; epoch++; pendingRender = false; dirty = true; $('export').disabled = true; updatePiExportControl()
+  loadEpoch++; epoch++; pendingRender = false; dirty = true; $('export').disabled = true; updatePiLiveControl()
   $('topology-main').disabled = true; $('topology-back').disabled = true
   notice('Source changed · Render diagram to apply it. The map below is the previous snapshot.')
 }
@@ -186,7 +187,7 @@ function scheduleRender({ restoreCamera = false, focusNavigation = false } = {})
   if (!current) return Promise.resolve()
   const direction = rootKey !== null ? 'TB' : $('direction').value
   const camera = restoreCamera ? navigation.camera() : null
-  pendingRender = true; updatePiExportControl(); $('export').disabled = true; notice('Rendering the declared topology locally…')
+  pendingRender = true; updatePiLiveControl(); $('export').disabled = true; notice('Rendering the declared topology locally…')
   renderQueue = renderQueue.catch(() => {}).then(async () => {
     if (revision !== epoch) return
     const isDark = dark()
@@ -231,7 +232,7 @@ function scheduleRender({ restoreCamera = false, focusNavigation = false } = {})
       }
       details(projection.nodes.find(n => n.key === (camera?.selectedKey || selectedKey)) || projection.nodes.find(n => n.key === projection.view.rootKey) || projection.nodes[0])
       if (camera && camera.mode !== 'fit') { cameraMode = 'manual'; resize(camera.scale); viewport.scrollTo({ left: camera.left, top: camera.top }) } else fit()
-      pendingRender = false; updatePiExportControl(); $('mermaid-source').value = code; updateMetadata(current, projection)
+      pendingRender = false; updatePiLiveControl(); $('mermaid-source').value = code; updateMetadata(current, projection)
       if (focusNavigation) {
         const target = selectable().find(element => nodeId(element) === selected) || viewport
         restoringFocus = true

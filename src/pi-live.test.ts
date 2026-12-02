@@ -106,7 +106,7 @@ test('a changed routing revision at the batch commit boundary discards the lease
   let verifies = 0, current = true
   await sessions.start('owner', id, signal(), async () => ({ initial: identity, async resolve() { if (++verifies === 3) current = false; return identity }, assertCurrent() { if (!current) throw new Error('Routing changed') } }))
   await appendFile(file, user('must not appear'))
-  await assert.rejects(sessions.read('owner', id, signal()), /Live Pi stopped/)
+  await assert.rejects(sessions.read('owner', id, signal()), /Live Agent stopped/)
   assert.equal(verifies, 3)
   assert.deepEqual(sessions.stop('owner', id), { stopped: false })
 }))
@@ -118,17 +118,17 @@ test('Pi Live leases are caller-bound, expiring, and reverified before publishin
   await sessions.start('owner', id, signal(), authorize)
   assert.equal(verifies, 1)
   const cancelled = new AbortController(); cancelled.abort()
-  await assert.rejects(sessions.start('owner', 'b'.repeat(32), cancelled.signal, authorize), /Live Pi stopped/)
-  assert.deepEqual(sessions.stop('other', id), { stopped: false }); await assert.rejects(sessions.read('other', id, signal()), /Live Pi stopped/)
+  await assert.rejects(sessions.start('owner', 'b'.repeat(32), cancelled.signal, authorize), /Live Agent stopped/)
+  assert.deepEqual(sessions.stop('other', id), { stopped: false }); await assert.rejects(sessions.read('other', id, signal()), /Live Agent stopped/)
   await appendFile(file, user('published'))
   assert.deepEqual((await sessions.read('owner', id, signal())).events.map(e => e.text), ['published']); assert.equal(verifies, 3)
   await appendFile(file, user('not published'))
   invalidateAt = 5
-  await assert.rejects(sessions.read('owner', id, signal()), /^Error: Live Pi stopped/)
+  await assert.rejects(sessions.read('owner', id, signal()), /^Error: Live Agent stopped/)
   assert.deepEqual(sessions.stop('owner', id), { stopped: false })
   invalidateAt = Infinity
   await sessions.start('owner', id, signal(), authorize); now += 45_001
-  await assert.rejects(sessions.read('owner', id, signal()), /Live Pi stopped/)
+  await assert.rejects(sessions.read('owner', id, signal()), /Live Agent stopped/)
 }))
 
 test('Pi Live discards staged rows when the verified history rotates mid-read', () => fixture(async (file, identity) => {
@@ -176,10 +176,15 @@ test('Pi Live clears stale history and keeps the same waiting follow through an 
   const batches = [{ ...base, events: event('old') }, { ...base, waiting: true }, { ...base, waiting: true }, { ...base, events: event('resumed') }, { ...base, reset: true, events: event('replacement') }]
   const requests: string[] = [], resets: string[] = [], rows: string[] = [], statuses: string[] = []
   let canOpen = true
-  const controller = createPiLiveController(async (name, input) => { requests.push(name); assert.equal((input as { id: string }).id, id); return batches.shift() },
+  const controller = createPiLiveController(async (name, input) => {
+    requests.push(name)
+    assert.deepEqual(input, name === 'pi-live.start' ? { ...scope, id } : { id })
+    return batches.shift()
+  },
     { reset: label => { resets.push(label); rows.length = 0 }, append: batch => rows.push(...batch.events.map(e => e.text)), status: text => statuses.push(text), hide: () => statuses.push('hidden') }, () => true, () => true, { canOpen: () => canOpen, makeId: () => id })
   const settled = () => new Promise(resolve => setImmediate(resolve))
-  assert.equal(controller.open(scope, 'target'), true); await settled(); assert.deepEqual(rows, ['old'])
+  assert.equal(controller.open({ ...scope, runtime: 'pi' }, 'target'), true); await settled(); assert.deepEqual(rows, ['old'])
+  controller.toggleTerminalPreview() // Pi continues to use the same route without a preview option.
   t.mock.timers.tick(2000); await settled(); assert.deepEqual(rows, []); assert.match(statuses.at(-1)!, /Waiting/)
   canOpen = false; controller.sync()
   assert.equal(controller.open(scope, 'target'), false); assert.equal(controller.resume(), false)
@@ -214,4 +219,80 @@ test('Pi Live panel opts in explicitly and discards late results when hidden or 
   await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(appended, [])
   assert.deepEqual(calls, ['pi-live.start', 'pi-live.stop', 'pi-live.start', 'pi-live.stop'])
   canOpen = true; eligible = true; assert.equal(controller.resume(), false)
+})
+
+function fxPanel(t: import('node:test').TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const id = 'f'.repeat(32), scope: PiLiveScope = { source: 'tui', instanceKey: 'a'.repeat(64), podKey: 'pod', seatKey: 'fx-seat', session: 'worker@pod', runtime: 'fx' }
+  const state = { visible: true, matches: true, preview: false, terminal: null as PiLiveBatch['terminal'], status: '' }
+  const calls: { name: string; input: unknown }[] = [], batches: PiLiveBatch[] = []
+  const pending: { resolve: (batch: PiLiveBatch) => void; signal?: AbortSignal }[] = []
+  const setPreview = (open: boolean) => { state.preview = open; state.terminal = null }
+  const clear = () => { batches.length = 0; setPreview(false) }
+  const controller = createPiLiveController(async (name, input, options) => {
+    calls.push({ name, input })
+    if (name === 'pi-live.stop') return { stopped: true }
+    return new Promise<PiLiveBatch>(resolve => pending.push({ resolve, signal: options?.signal }))
+  }, {
+    reset(_label, runtime) { assert.equal(runtime, 'fx'); clear() }, hide: clear, setPreview,
+    terminal: snapshot => { state.terminal = snapshot }, append: batch => batches.push(batch), status: text => { state.status = text }
+  }, () => state.matches, () => state.visible, { makeId: () => id })
+  t.after(() => controller.close())
+  const reply = async (batch: Partial<PiLiveBatch> = {}) => {
+    const read = pending.shift(); assert.ok(read)
+    read.resolve({ id, events: [], more: false, skippedRecords: 0, omittedHistory: false, ...batch })
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { controller, scope, id, calls, batches, pending, state, reply, next: () => t.mock.timers.tick(2000) }
+}
+
+const fxTurn = (key: string): PiLiveBatch['events'] => [{ key, kind: 'assistant', title: 'fx', text: key }]
+const fxPreview = { text: '<img src=x onerror=alert(1)>\nRead-only screen output', truncated: true }
+
+test('fx appends completed turns, reports activity, and only polls for explicitly disclosed preview', async t => {
+  const f = fxPanel(t)
+  assert.equal(f.controller.open(f.scope, 'fx worker'), true)
+  assert.deepEqual(f.calls, [{ name: 'pi-live.start', input: { ...f.scope, id: f.id } }])
+  await f.reply({ events: fxTurn('first'), activity: 'working', terminal: fxPreview })
+  assert.match(f.state.status, /completed fx turns.*Working \(current turn in progress\)/)
+  assert.equal(f.state.terminal, null); assert.equal(Object.hasOwn(f.batches[0], 'terminal'), false)
+  f.next(); assert.deepEqual(f.calls.at(-1), { name: 'pi-live.read', input: { id: f.id } })
+  f.controller.toggleTerminalPreview()
+  assert.equal(f.state.preview, true); assert.equal(f.calls.length, 2)
+  await f.reply({ terminal: fxPreview }); assert.equal(f.state.terminal, null)
+
+  f.next(); assert.deepEqual(f.calls.at(-1), { name: 'pi-live.read', input: { id: f.id, preview: true } })
+  f.controller.toggleTerminalPreview(); assert.equal(f.state.preview, false)
+  f.controller.toggleTerminalPreview(); assert.equal(f.state.preview, true)
+  assert.equal(f.calls.length, 3)
+  await f.reply({ events: fxTurn('second'), activity: 'idle', terminal: fxPreview })
+  assert.match(f.state.status, /Activity: Idle/)
+  assert.equal(f.state.terminal, null, 'A reply from the previous disclosure cannot repopulate the preview')
+  assert.deepEqual(f.batches.flatMap(batch => batch.events.map(event => event.key)), ['first', 'second'])
+
+  f.next(); await f.reply({ terminal: fxPreview })
+  assert.deepEqual(f.state.terminal, fxPreview)
+  f.controller.toggleTerminalPreview(); assert.equal(f.state.terminal, null)
+  f.next(); assert.deepEqual(f.calls.at(-1), { name: 'pi-live.read', input: { id: f.id } })
+  await f.reply()
+})
+
+for (const reason of ['close', 'hidden', 'mismatch'] as const) test(`fx ${reason} clears terminal output and discards a late preview`, async t => {
+  const f = fxPanel(t)
+  assert.equal(f.controller.open(f.scope, 'fx worker'), true)
+  await f.reply()
+  f.controller.toggleTerminalPreview(); f.next(); await f.reply({ terminal: fxPreview })
+  assert.deepEqual(f.state.terminal, fxPreview)
+  f.next(); assert.equal(f.pending.length, 1)
+  if (reason === 'close') f.controller.close()
+  else {
+    if (reason === 'hidden') f.state.visible = false
+    else f.state.matches = false
+    f.controller.sync()
+  }
+  assert.equal(f.pending[0].signal?.aborted, true)
+  assert.equal(f.state.terminal, null); assert.equal(f.state.preview, false)
+  await f.reply({ events: fxTurn('late'), terminal: fxPreview })
+  assert.equal(f.state.terminal, null); assert.deepEqual(f.batches, [])
+  assert.deepEqual(f.calls.at(-1), { name: 'pi-live.stop', input: { id: f.id } })
 })

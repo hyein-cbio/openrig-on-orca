@@ -19,7 +19,6 @@ export async function buildVisualizer() {
   try {
     const viewer = await build({ absWorkingDir: root, metafile: true, entryPoints: { app: 'src/topology-client.mjs', topology: 'src/topology.mjs', workspace: 'src/plugin-client.mjs' }, bundle: true, splitting: true, platform: 'browser', format: 'esm', target: 'es2022', minify: true, charset: 'ascii', legalComments: 'linked', outdir: temporary, outExtension: { '.js': '.mjs' }, external: ['./mermaid/mermaid.esm.min.mjs', './topology.mjs'] })
     if (Object.values(viewer.metafile.outputs).some(file => file.imports.some(item => item.external && !['./mermaid/mermaid.esm.min.mjs', './topology.mjs'].includes(item.path)))) throw new Error('Browser bundle has an unexpected external import')
-    await build({ absWorkingDir: root, entryPoints: ['src/pi-export-guard.mjs'], bundle: true, platform: 'browser', format: 'iife', target: 'es2022', minify: true, charset: 'ascii', legalComments: 'linked', outfile: path.join(temporary, 'pi-export-guard.js') })
     // DOMPurify's bundled regenerator header points to Babel's MIT license.
     // https://github.com/babel/babel/blob/bf3497da72a3c6385d049675955ffdb6b81c5fa0/packages/babel-helpers/LICENSE
     const regeneratorLicense = await readFile(path.join(root, 'vendor/babel-helpers/LICENSE'), 'utf8')

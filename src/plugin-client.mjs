@@ -2,11 +2,11 @@ import { createPluginSession, CONFIG_FIELDS } from './plugin-state.mjs'
 import { EXAMPLE_STEPS } from './example-story.mjs'
 import { workspaceLabel, workspaceOptions } from './workspace-labels.mjs'
 import { instructionTextError } from './seat-instructions.mjs'
-import { canQueueTask, canStartSeat, canExportPiSeat, managedAgent } from './seat-tasks.mjs'
+import { canQueueTask, canStartSeat, canFollowPiSeat, canFollowFxSeat, managedAgent } from './seat-tasks.mjs'
 import { watchPanelVisibility } from './refresh-loop.mjs'
 import { createPiLiveController } from './pi-live-controller.ts'
 import { createPiLiveView } from './pi-live-view.ts'
-import { displayPodSnapshot, observeTopologySource, setReportReader, setPiExportAction, setPiLiveAction, updateObservationFreshness } from './topology-client.mjs'
+import { displayPodSnapshot, observeTopologySource, setReportReader, setPiLiveAction, updateObservationFreshness } from './topology-client.mjs'
 
 const $ = id => document.getElementById(id)
 const VIEWS = ['preparation', 'dashboard', 'messages']
@@ -54,7 +54,9 @@ function liveScope(key) {
   const pod = session.selectedPod(), connection = liveConnection(session.state, pod)
   if (!connection) return null
   const seat = session.podSeats().find(seat => seat.key === key)
-  return canExportPiSeat(seat) ? { scope: { source: connection.source, instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session }, label: `${seat.rigName} / ${seat.logicalId} · ${seat.session}` } : null
+  const fx = canFollowFxSeat(seat)
+  if (!fx && !canFollowPiSeat(seat)) return null
+  return { scope: { source: connection.source, instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session, ...(fx ? { runtime: 'fx' } : {}) }, label: `${seat.rigName} / ${seat.logicalId} · ${seat.session}` }
 }
 const live = createPiLiveController(bridge, { ...liveView, hide() {
   const heldFocus = liveRoot.contains(document.activeElement)
@@ -80,6 +82,7 @@ function restoreLiveFocus() {
 }
 $('pi-live-close').addEventListener('click', live.close)
 $('pi-live-resume').addEventListener('click', () => { if (live.resume()) liveView.focus() })
+$('fx-live-preview-toggle').addEventListener('click', live.toggleTerminalPreview)
 let renderedInventory, renderedPodKey, renderedDiagramSource, renderedRelations, renderedObservation, renderedUserReports, renderedReviewId
 observeTopologySource(source => session.setDiagramSource(source))
 setReportReader(key => session.readReport(key))
@@ -103,8 +106,6 @@ for (const view of VIEWS) {
 }
 $('plugin-workspace').addEventListener('change', event => session.selectWorkspace(event.target.value))
 $('plugin-provider').addEventListener('change', event => session.editConfig('provider', event.target.value))
-$('seat-read-only').addEventListener('change', event => session.selectReadOnly(event.target.checked))
-$('pi-html-open').addEventListener('click', session.openPiHtml)
 $('startup-risk').addEventListener('change', event => session.acknowledge(event.target.checked))
 for (const button of document.querySelectorAll('[data-operation]')) button.addEventListener('click', () => session.prepare(button.dataset.operation, button.dataset.consoleSource ? { consoleSource: button.dataset.consoleSource } : {}))
 $('scan-environment').addEventListener('click', session.scan)
@@ -191,15 +192,14 @@ function renderSeats(state) {
   list.replaceChildren(...rows.map(seat => {
     const card = element('article', undefined, 'seat-card')
     card.append(element('h3', `${seat.rigName} / ${seat.logicalId}`), element('p', `Status summary: ${seat.status}${seat.attention ? ' · attention requested' : ''}`, 'seat-lifecycle'), element('p', `Activity: ${seat.activity} · Runtime: ${seat.runtime}`, 'seat-activity'), element('code', seat.session || 'No session yet'))
-    const actions = element('div', undefined, 'toolbar'), attach = element('button', 'Open seat view'); attach.type = 'button'
-    attach.disabled = state.busy || session.dirty() || !state.workspaceId || !session.podConnected() || seat.status !== 'running'
-    attach.addEventListener('click', () => session.attach(seat.key))
-    actions.append(actionButton('Review seat start', 'launch-seat', { seatKey: seat.key }), attach)
-    if (seat.runtime === 'pi') {
-      const button = element('button', 'Open Live Pi'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !canExportPiSeat(seat)
+    const actions = element('div', undefined, 'toolbar')
+    actions.append(actionButton('Review seat start', 'launch-seat', { seatKey: seat.key }))
+    if (seat.runtime === 'pi' || seat.runtime === 'fx') {
+      const fx = seat.runtime === 'fx'
+      const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !(fx ? canFollowFxSeat(seat) : canFollowPiSeat(seat))
       button.addEventListener('click', () => openLive(seat.key, button))
       if (seat.key === liveSeatToRefocus && !button.disabled) replacement = button
-      actions.append(button, actionButton('Export HTML and open in Orca…', 'export-pi-html', { seatKey: seat.key }))
+      actions.append(button)
     }
     card.append(actions); return card
   }))
@@ -263,10 +263,7 @@ function renderExamples(state) {
     const card = element('article', undefined, 'seat-card')
     card.append(element('h3', record.kind === 'demo' ? 'Terminal demo · simulation only' : `${record.kind} · real-agent template`), element('code', record.specPath))
     card.append(actionButton(record.kind === 'demo' ? 'Prepare stop demo' : 'Preview real team launch', record.kind === 'demo' ? 'stop-example' : 'launch-example', { exampleId: record.id }))
-    for (const seat of (state.seats || []).filter(s => s.rigName === record.rigName)) {
-      const button = element('button', `Open ${seat.logicalId} view`); button.type = 'button'
-      button.disabled = state.busy || session.dirty() || !state.workspaceId || seat.status !== 'running'; button.addEventListener('click', () => session.attach(seat.key)); card.append(button)
-    }
+    for (const seat of (state.seats || []).filter(s => s.rigName === record.rigName)) card.append(element('p', `${seat.logicalId} · ${seat.status}`))
     return card
   }))
 }
@@ -274,16 +271,11 @@ function renderReview(state) {
   const plan = state.plan
   show('plugin-review', Boolean(plan)); show('preparation-actions', !plan); show('dashboard-actions', !plan && Boolean(session.selectedPod())); show('messages-actions', !plan && Boolean(session.selectedPod()))
   if (!plan) { renderedReviewId = null; return }
-  if (renderedReviewId !== plan.id) { $('review-effects').open = !plan.instruction && !plan.piExport; renderedReviewId = plan.id }
+  if (renderedReviewId !== plan.id) { $('review-effects').open = !plan.instruction; renderedReviewId = plan.id }
   text('review-title', plan.instruction ? 'Review message' : `Review · ${plan.title}`)
   text('review-intro', plan.instruction ? 'Check the recipient and message, then send. Review valid for 5 minutes.' : 'No execution has been requested. Launch preparation may have created a private frozen bundle. This one-use review expires after five minutes.')
   text('review-essential', plan.instruction ? `${plan.queueTask ? 'Creates a Native queue request. ' : ''}Sending may invoke a model and allow file edits.` : ''); show('review-essential', Boolean(plan.instruction))
   $('confirm-operation').textContent = plan.instruction ? 'Send message' : 'Confirm and open in Orca terminal'
-  if (plan.piExport) {
-    text('review-title', 'Export Pi session HTML'); text('review-intro', 'Create a fixed read-only snapshot and open it in Orca. Review valid for 5 minutes.')
-    text('review-essential', 'The private HTML may contain conversation and tool data. No input is sent to the running agent.'); show('review-essential', true)
-    $('confirm-operation').textContent = 'Export HTML and open in Orca'
-  }
   const target = state.env?.workspaces.find(w => w.id === plan.workspaceId)
   text('review-instance-detail', `${plan.pod ? `OpenRig pod: ${plan.pod.namespace || plan.pod.podId || '[unassigned]'} · rig ID ${plan.pod.rigId}\nInstance: ${plan.pod.endpoint}\n` : ''}Result terminal destination: ${workspaceLabel(target)} · ${target?.path || 'unavailable'}`)
   text('review-workspace', plan.instruction ? `${plan.pod ? `${plan.pod.namespace || plan.pod.podId || 'pod'} · ${plan.pod.endpoint}\n` : ''}Result: ${workspaceLabel(target)}` : $('review-instance-detail').textContent)
@@ -298,7 +290,6 @@ function renderReview(state) {
   if (plan.daemon) { const d = plan.daemon; recipient = `Instance: ${d.source === 'tui' ? 'Default local TUI' : 'Plugin-configured'} · 127.0.0.1:${d.port}\nOpenRig home: ${d.home}\nDatabase: ${d.database}\nCLI: ${d.cli} · version ${d.version}\nNode: ${d.node}\nNo kernel or agent startup. Plugin operation routing stays unchanged.` }
   if (plan.console) { const c = plan.console; recipient = `TUI instance: ${c.source} · ${c.endpoint}\nOpenRig home: ${c.home}\nCLI: ${c.cli} · version ${c.version}\nNode: ${c.node}\nPrivate view socket directory: ${plan.consoleRuntime}\nView only: no daemon, kernel or agent startup is requested.` }
   if (plan.instruction) { recipient = `Agent: ${plan.instruction.session} · ${plan.instruction.runtime}`; content = plan.instruction.text }
-  if (plan.piExport) { const p = plan.piExport; recipient = `Pi seat: ${p.target.session}\nSession ID: ${p.native.sessionId}\nExact Native history: ${p.native.file}\nPi exporter: ${p.exporter.path}\nSnapshot directory: ${p.directory}` }
   if (plan.seatLaunch) { const seat = plan.seatLaunch; recipient = `Registered seat: ${seat.rigId} / ${seat.logicalId}\nRuntime: ${seat.runtime}\nModel: ${seat.model || 'UNVERIFIED native selection'}\nCwd: ${seat.cwd || 'UNVERIFIED native seat cwd'}` }
   if (plan.queueTask) { const task = plan.queueTask; recipient = `Request ID: ${task.id}\nSource: orca-gui@external\nDestination: ${task.destination}\nTitle: ${task.summary}`; content = plan.instruction ? plan.instruction.text : task.body }
   text('review-target', recipient); text('review-content', content); show('review-target', Boolean(recipient)); show('review-content', Boolean(content))
@@ -382,13 +373,11 @@ function render(state) {
   $('go-dashboard').disabled = !hosted || waiting || dirty || !env
   $('refresh-seats').disabled = !hosted || waiting || dirty || !env
   $('refresh-examples').disabled = !hosted || waiting || dirty || !snapshot?.installed
-  $('seat-read-only').checked = state.readOnly; $('seat-read-only').disabled = waiting
   choices('instruction-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime} · ${s.activity}`, disabled: !canQueueTask(s) })), state.input.instructionSeat, 'Choose one existing running agent')
   choices('task-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime}`, disabled: !canQueueTask(s) })), state.input.taskSeat, 'Choose one existing running agent')
   for (const [id, key] of Object.entries(inputBindings)) { if (!id.endsWith('recipient')) inputValue(id, state.input[key]); $(id).disabled = waiting || dirty || !hosted }
   if (state.plan) $('instruction-recipient').disabled = true
   for (const button of document.querySelectorAll('[data-operation]')) button.disabled = !session.canPrepare(button.dataset.operation, button.dataset)
-  setPiExportAction(key => session.prepare('export-pi-html', { seatKey: key }), key => session.canPrepare('export-pi-html', { seatKey: key }))
   live.sync(); setPiLiveAction(openLive, canOpenLive)
   $('pi-live-resume').disabled = !canStartFollowing()
   renderSeatStarts(state); renderSeats(state); renderUserReports(state); renderMessages(state); renderExamples(state); renderReview(state)
@@ -400,9 +389,6 @@ function render(state) {
     text('receipt-recovery', receipt.recoveryCommand || 'Use Reveal existing result terminal; do not repeat the original action.')
   }
   $('reveal-terminal').disabled = waiting || !hosted
-  show('pi-html-result', Boolean(state.piHtml && !state.plan))
-  if (state.piHtml) { const p = state.piHtml; text('pi-html-status', p.detail); text('pi-html-path', p.file); text('pi-html-snapshot', `${p.session} · session ${p.sessionId} · captured ${new Date(p.snapshotAt).toLocaleString()} · ${p.bytes} bytes${p.omittedTailBytes ? ` · ${p.omittedTailBytes} incomplete tail bytes omitted` : ''}`) }
-  $('pi-html-open').disabled = waiting || !hosted || !state.piHtml || state.piHtml.recoverable === false
   show('plugin-task', Boolean(state.task && !state.plan))
   if (state.task) { text('task-id', state.task.id); text('task-state', `Destination: ${state.task.destination} · Registration: ${state.task.registration} · Recorded state: ${state.task.state}`); text('task-detail', state.task.detail) }
   const reply = state.task?.registration === 'verified' ? state.task.resolution : null

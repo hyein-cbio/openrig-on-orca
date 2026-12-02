@@ -1,5 +1,5 @@
 import { canInstruct, instructionTextError } from './seat-instructions.mjs'
-import { canStartSeat, canQueueTask, canExportPiSeat, taskTextError } from './seat-tasks.mjs'
+import { canStartSeat, canQueueTask, taskTextError } from './seat-tasks.mjs'
 import { EXAMPLE_STEPS } from './example-story.mjs'
 import { createRefreshLoop, REFRESH_MS } from './refresh-loop.mjs'
 import { DEFAULT_REQUEST_SOURCES, reportingSeatDefault, requestSources } from './user-report-projection.mjs'
@@ -21,7 +21,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   const state = { view: 'preparation', host: typeof request === 'function', env: null, draft: null, workspaceId: '',
     seats: null, inventory: null, relations: null, inventorySource: 'tui', daemonTarget: null, tuiPort: '', checkedTuiPort: '', tuiPortEditable: false, daemonCheckError: '', diagramSource: 'inventory', podKey: '', podError: '', examples: [], input: { ...EMPTY_INPUT }, plan: null, startupRisk: false, receipt: null,
     reportSeatKey: '', reportSeatPinned: false, requestSourceText: DEFAULT_REQUEST_SOURCES.join(', '), userReports: null, userReportError: '',
-    observation: emptyObservation(), autoRefresh: null, task: null, piHtml: null, readOnly: true, busy: false, busyKind: null, error: '', notice: '', warning: '', step: 0 }
+    observation: emptyObservation(), autoRefresh: null, task: null, busy: false, busyKind: null, error: '', notice: '', warning: '', step: 0 }
   const reportCache = new Map(); let reportReads = 0, refreshLoop = null, disposed = false
   const emit = () => { if (!disposed) { refreshLoop?.sync(); changed(state) } }
   const inventoryKey = value => value && JSON.stringify({ ...value, observedAt: 0 })
@@ -202,7 +202,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     if (action === 'launch-team') return Boolean(snapshot.ready && state.input.spec.trim())
     if (action === 'stop-example') return state.examples.some(e => e.id === extra.exampleId && e.kind === 'demo' && e.instance === operationInstance(state.env.config))
     if (action === 'launch-example') return Boolean(snapshot.ready && state.examples.some(e => e.id === extra.exampleId && e.kind !== 'demo'))
-    if (action === 'export-pi-html') return Boolean(selectedPod() && state.diagramSource === 'inventory' && !state.observation.seatsError && !state.observation.missing && canExportPiSeat(findSeat(extra.seatKey)))
     if (action === 'launch-seat') return podConnected() && canStartSeat(findSeat(extra.seatKey))
     if (action === 'send-message') return podConnected() && canQueueTask(findSeat(state.input.instructionSeat)) && !instructionTextError(state.input.instruction)
     if (action === 'send-instruction') return podConnected() && canInstruct(findSeat(state.input.instructionSeat)) && !instructionTextError(state.input.instruction)
@@ -249,7 +248,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         relationsStale: !o.relationsAt || Boolean(o.relationsError) || state.relations?.status !== 'complete' || now() - o.relationsAt >= REFRESH_MS }
     },
     tickObservationClock() { emit() },
-    dispose() { disposed = true; refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; state.piHtml = null; invalidate() },
+    dispose() { disposed = true; refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; invalidate() },
     setDiagramSource(source) {
       if (!['inventory', 'yaml'].includes(source) || state.diagramSource === source) return
       state.diagramSource = source; invalidate(); emit()
@@ -322,7 +321,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       return true
     },
     selectWorkspace(id) { if (state.busy) return; state.workspaceId = id; invalidate(); emit() },
-    selectReadOnly(value) { if (!state.busy) { state.readOnly = value === true; emit() } },
     editConfig(key, value) {
       if (state.busy || !state.draft || !['provider', ...CONFIG_FIELDS.map(([name]) => name)].includes(key)) return
       state.draft = { ...state.draft, [key]: value }; invalidate(); emit()
@@ -363,9 +361,8 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         invalidate()
         const input = { action, workspaceId: state.workspaceId, spec: state.input.spec, ...extra }
-        if (['launch-seat', 'send-instruction', 'send-message', 'create-task', 'export-pi-html'].includes(action)) Object.assign(input, { podKey: selectedPod().key, instanceKey: state.inventory.connection.key })
+        if (['launch-seat', 'send-instruction', 'send-message', 'create-task'].includes(action)) Object.assign(input, { podKey: selectedPod().key, instanceKey: state.inventory.connection.key })
         if (action === 'send-instruction' || action === 'send-message') Object.assign(input, { seatKey: state.input.instructionSeat, message: state.input.instruction })
-        if (action === 'export-pi-html') input.exportSource = state.inventory.connection.source
         if (action === 'start-daemon') {
           Object.assign(input, { daemonSource: state.inventorySource, daemonKey: state.daemonTarget.key })
           if (state.inventorySource === 'tui' && state.tuiPort) input.tuiPort = state.tuiPort
@@ -385,7 +382,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         if (plan.queueTask) state.task = { id: plan.queueTask.id, destination: plan.queueTask.destination, registration: 'unverified', state: 'unknown', detail: 'Create requested. Reconcile this ID before retrying; an ID is not proof of persistence.' }
         const result = await request('setup.execute', { planId: plan.id, workspaceId: state.workspaceId, ...(plan.seatLaunch ? { acceptStartupRisk: state.startupRisk } : {}) })
         state.startupRisk = false
-        if (result?.kind === 'pi-html') { if (!disposed) { state.piHtml = result; state.notice = result.detail }; return }
         if (result?.noOp === true) { state.notice = result.detail; return }
         if (typeof result?.terminalId !== 'string') throw new Error('No terminal receipt was returned. The outcome is unknown; inspect before retrying.')
         state.receipt = result
@@ -397,15 +393,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           try { state.examples = (await request('examples.list')).examples }
           catch { state.warning = 'The result terminal was already created, but refreshing example records failed. Inspect it; do not repeat the action.' }
         }
-      })
-    },
-    async attach(key) {
-      await work(async () => {
-        const dashboard = state.view === 'dashboard'
-        const seat = dashboard ? findSeat(key) : state.seats?.find(row => row.key === key)
-        if (dirty() || !state.workspaceId || seat?.status !== 'running' || (dashboard && !podConnected())) throw new Error('Choose a running seat and a local destination in the saved instance.')
-        state.receipt = await request('seat.attach', { key, workspaceId: state.workspaceId, readOnly: state.readOnly, ...(dashboard ? { podKey: selectedPod().key, instanceKey: state.inventory.connection.key } : {}) })
-        state.notice = `${state.readOnly ? 'A read-only' : 'A writable'} seat view was created. Closing it detaches; it does not stop the seat. View mode does not restrict agent tools.`
       })
     },
     async reveal() {
@@ -422,11 +409,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           state.receipt = null
           state.notice = 'Could not show the result terminal. No command was repeated.'
         }
-      })
-    },
-    async openPiHtml() {
-      await work(async () => {
-        if (state.piHtml) { const receipt = await request('pi-html.open', { id: state.piHtml.id }, { timeoutMs: 120000 }); if (!disposed) state.piHtml = receipt }
       })
     },
     async checkTask() {

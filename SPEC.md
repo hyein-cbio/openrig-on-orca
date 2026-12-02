@@ -2,7 +2,7 @@
 
 ## 1. Goal and scope
 
-Starting with Orca and no OpenRig installation, install the plugin, prepare its dependencies, and inspect and interact with OpenRig teams and seats through one Orca plugin panel and its terminal views.
+Starting with Orca and no OpenRig installation, install the plugin, prepare its dependencies, and inspect and interact with OpenRig teams and seats through one Orca plugin panel and the standalone OpenRig TUI.
 
 **tmux remains required.** Orca replaces the visualization and workspace roles of Herdr/cmux/Ghostty and separate terminal apps. It does not reimplement or replace OpenRig orchestration, seat identity, or the tmux execution backend.
 
@@ -11,7 +11,7 @@ Responsibilities:
 | Component | Responsibility |
 |---|---|
 | Orca | Workspaces, panels, terminal tabs, and views |
-| Plugin | Environment discovery, installation/execution plans, CLI integration, and logical seat-to-view connection records |
+| Plugin | Environment discovery, installation/execution plans, CLI integration, and result-terminal recovery records |
 | OpenRig | Teams, tasks, messages, seat lifecycles, and recovery |
 | tmux | Persistent terminal execution and attachment/reconnection |
 
@@ -23,7 +23,7 @@ Non-goals: removing or making tmux optional, reimplementing agent SDKs, migratin
 2. OpenRig: Discover an existing compatible installation or download and install official `@openrig/cli@0.7.13` into a plugin-private prefix. Do not overwrite external installations or change global prefixes.
 3. tmux: Check PATH, standard locations, and explicit overrides, then verify execution with `-V`. If missing, prepare an installation through an existing OS package manager or provide official manual guidance. There is no tmux-free fallback backend.
 4. Agents: Offer Claude Code, Codex, both, or configure later. Do not install or authenticate unused providers. Reuse the selected CLI's authentication status and compatible existing configuration paths.
-5. Herdr/cmux/Ghostty/other terminal apps: Not required. Use Orca terminals for installation, sign-in, and seat views.
+5. Herdr/cmux/Ghostty/other terminal apps: Not required. Use Orca terminals for installation, sign-in, and the standalone OpenRig TUI.
 6. Homebrew: Reuse it when present. Otherwise, offer MacPorts or official manual installation guidance. Do not install Homebrew automatically.
 7. curl/jq/git: Reuse paths found in the existing environment, but do not fail the universal readiness gate when they are absent. Use Node's JSON/HTTPS facilities for core plugin operations.
 8. SQLite: Install it as an OpenRig Node dependency and **verify in-memory database creation, a query, and closure with the selected Node**. Do not require a separate database server or sqlite3 CLI.
@@ -62,15 +62,12 @@ Verify daemon readiness and actual seat execution separately. Unknown, failed, o
 - `OPENRIG_HOME` alone does not isolate provider settings or personal skill paths. Execution plans disclose OpenRig's independent configuration, trust, hook, and project-file writes.
 - Changing account or executable paths does not automatically change an existing daemon's environment. Applying the new environment requires a separate explicit lifecycle operation.
 
-## 6. Teams and seat views
+## 6. Teams and seat identity
 
 - Read only supported observation fields through `rig ps --nodes -A --json --no-cleanup --fields ...`. Native 0.7.12/0.7.13 do not support a cwd projection: leave it unverified, never request an unsupported field that prevents all seat reads. Do not request resume-token or credential payloads.
-- Native seat identity is `(instance key, rigId, logicalId)` and pod grouping is `(instance key, rigId, podId)`. Orca view/recovery identity also includes the destination workspace ID; that workspace never becomes the managed rig/pod identity. An occupant's tmux session name is not a permanent identity.
-- Refresh the list before opening a view and use the current canonical session. Do not automatically restart a seat that is not running.
-- Run `rig terminal attach [--read-only] -- <canonical-session>` in a new Orca terminal. Let OpenRig select its own tmux server.
-- Do not execute arbitrary shell strings such as a `tmuxAttachCommand` supplied in JSON.
-- Views default to read-only. Each click opens a separate view. Never type an attach command into an existing agent terminal.
-- **Closing a tab/view is not stopping a seat or shutting down a team.** Plugin unload and UI reload also must not terminate teams.
+- Native seat identity is `(instance key, rigId, logicalId)` and pod grouping is `(instance key, rigId, podId)`. Result-terminal recovery identity includes the destination workspace ID; that workspace never becomes the managed rig/pod identity. An occupant's tmux session name is not a permanent identity.
+- Do not automatically restart a seat that is not running. Treat commands supplied by inventory as untrusted data.
+- Closing the standalone TUI does not shut down the daemon or team. Plugin unload and UI reload also must not terminate teams.
 - Verified team execution requires an absolute local YAML spec. Export library specs first. Freeze declared specs/resources through the supported OpenRig assembler, verify the archive and display its runtime/model/permission declarations.
 - Clearly label native/model/host uncertainties. When present, require `ACCEPT UNVERIFIED SETTINGS` before `LAUNCH`; never present declared posture as verified OS enforcement.
 - Preview and execution use the same private archive, not the mutable source path. Check its hash and the review expiry before preview and again before launch. Changed or expired inputs require another review.
@@ -95,26 +92,20 @@ Real sandbox Orca integration:
 2. Download OpenRig through the plugin installer into a fresh private prefix.
 3. Verify Node, real SQLite, and tmux.
 4. Start a daemon without an agent.
-5. Run a terminal-only fixture without a model or login, then read its seats.
-6. Attach read-only in an Orca PTY and verify the fixture's output.
-7. Confirm the tmux seat stays running after closing the view.
+5. Open the standalone TUI in an Orca terminal for the empty instance. Verify its screen and confirm that opening and closing it creates no seats and leaves the daemon running.
+6. Run a terminal-only fixture without a model or login, then verify both running seats through Native inventory.
+7. Stop that fixture through the separate reviewed demo-stop action.
 8. Clean up task-owned teams, daemon, plugin, terminals, and independently verified processes.
 
 Actual billable Claude/Codex execution, Linux package-manager installation, Orca account export, remote connectivity, hosted CircleCI execution, and pixel-baseline UI regression testing are separate acceptance scopes. Never report unverified behavior as complete.
 
-## Read-only Live Pi timeline
+## Read-only Live Agent timeline
 
-Dashboard can explicitly follow one selected local Native Pi seat without a result workspace. Bind the read to the exact instance, pod, seat, occupant, runner launch, file identity and JSONL header using the same Native resolver as Pi HTML snapshots. Never infer another file from a directory, cwd or timestamp. Hold only a short-lived, per-panel reader and cursor. Keep the database and durable Native node pinned while the binding or runner identity is pending. Once the database token, runner and JSONL header agree again for that same node, reset the timeline and follow the verified history. A changed instance, database, durable node, runtime or lease ends the view rather than retargeting it.
+Dashboard can explicitly follow one selected local Native Pi seat without a result workspace. Bind the read to the exact instance, pod, seat, occupant, runner launch, file identity and JSONL header using the selected daemon database, the committed account-switch ledger and the matching runner sidecar. Never infer another file from a directory, cwd or timestamp. Hold only a short-lived, per-panel reader and cursor. Keep the database and durable Native node pinned while the binding or runner identity is pending. Once the database token, runner and JSONL header agree again for that same node, reset the timeline and follow the verified history. A changed instance, database, durable node, runtime or lease ends the view rather than retargeting it.
 
-Read a bounded recent tail and poll for newly completed JSONL records only while the panel is positively visible. Revalidate identity before returning additional content. Only the read-only display projection crosses the panel bridge. Show recorded write order, not active-branch reconstruction or runtime token events. Map the display projection to the bundled pi-esp Native Chat view: only user messages are bubbles, replies are inert inline Markdown, consecutive tools are grouped, and results update by call ID without rebuilding existing rows. Preserve scroll and disclosure state. Ship the pinned pi-esp browser view and notices only, not the pi-esp CLI, server or reader. Reuse Orca’s public theme variables and attribute the small adapted prompt layout to its pinned Orca source; no Orca chat runtime is embedded. A hidden panel stops reading and discards the view; resuming requires an explicit action. The separate HTML snapshot flow is unchanged.
+Read a bounded recent tail and poll for newly completed JSONL records only while the panel is positively visible. Revalidate identity before returning additional content. Only the read-only display projection crosses the panel bridge. Show recorded write order, not active-branch reconstruction or runtime token events. Map the display projection to the bundled pi-esp Native Chat view: only user messages are bubbles, replies are inert inline Markdown, consecutive tools are grouped, and results update by call ID without rebuilding existing rows. Preserve scroll and disclosure state. Ship the pinned pi-esp browser view and notices only, not the pi-esp CLI, server or reader. Reuse Orca’s public theme variables and attribute the small adapted prompt layout to its pinned Orca source; no Orca chat runtime is embedded. A hidden panel stops reading and discards the view; resuming requires an explicit action.
 
-## Explicit Pi HTML observations
-
-A selected Native Pi seat may be reviewed and exported as a fixed HTML snapshot, then opened by the official Orca CLI in the exact local destination workspace/default built-in browser profile. No global permissions/settings or manifest grants change. The original RPC agent is never resumed, prompted, stopped or restarted.
-
-Resolve only the selected instance/rig/pod/canonical seat from fresh projected inventory and read-only Native SQLite metadata. Match its current occupant and exact Pi file token to its account-switch-aware runner sidecar and JSONL header; missing/ambiguous/personal/changed paths fail with no directory scan or cwd/latest fallback. Freeze the source identity into a one-use review and recheck around a bounded stable-prefix snapshot. Copy only complete records; disclose an incomplete append tail and reject rewrites/corrupt complete records.
-
-Use supported Pi --export against the private copy with isolated HOME, not the original history. Final HTML remains private and bounded, displays snapshot time/session identity, is sandboxed/offline with sanitized untrusted Markdown, and never exposes a directory server or uploads content. Browser failure preserves the same artifact for an explicit reopen, not re-export. No automatic export or history watch is allowed.
+For a running `fx` seat, use the same read-only view and per-panel lease. Bind to the selected loopback daemon, its current seat occupant, reported tmux socket and exact pane, and one matching `fx` process and live session ID. Verify both before and after each read. Render up to the latest three completed turns per poll, append only unseen turns, and show the activity reported by `fx`. The explicit Terminal preview disclosure allows a separate bounded plain-text pane capture, without attaching, resizing or input. Missing evidence or a changed binding ends the view. See [fx prerequisites and limits](docs/FX-LIVE-AGENT.md).
 
 ## 9. One panel, preparation, dashboard and messages
 
@@ -122,7 +113,7 @@ Messages create Native queue requests through the shared reviewed task path, wit
 
 Contribute exactly one sidebar panel, `openrig`, titled **OpenRig for Orca**. Its HTML document has exactly three internal tabs, left to right: **Preparation**, **Dashboard**, **Messages**. Keep routine views focused on controls and current state. Keep operation-specific risks with their reviews. There are no separate topology/example panels, nested frames or new browser tabs for plugin navigation. Keep operation drafts and the pod viewer mounted across view changes. Navigation invalidates pending reviews and never executes an operation; opted-in read-only observations may resume only when the Dashboard is visibly active. Navigation remains available during read-only discovery; an in-flight operation locks navigation.
 
-Preparation contains environment/provider/daemon setup, paths, examples, new-team launch and opening the successfully observed instance in its reviewed TUI. Dashboard selects native rig/pod identities and displays observed membership, seat-start reviews, stored reports and durable-task registration. Messages contains the mounted guarded message form, selected native instance/pod/recipient context and result-workspace picker; it does not infer targets or send on navigation. Source/recipient/message drafts persist, reviews are invalidated on tab changes, and automatic observations pause outside Dashboard. Orca workspaces are secondary result-terminal destinations, never rig/pod identities. Result and seat terminals remain deliberate Orca terminal views.
+Preparation contains environment/provider/daemon setup, paths, examples, new-team launch and opening the successfully observed instance in its reviewed TUI. Dashboard selects native rig/pod identities and displays observed membership, the Live Agent timeline, seat-start reviews, stored reports and durable-task registration. Messages contains the mounted guarded message form, selected native instance/pod/recipient context and result-workspace picker; it does not infer targets or send on navigation. Source/recipient/message drafts persist, reviews are invalidated on tab changes, and automatic observations pause outside Dashboard. Orca workspaces are secondary result-terminal destinations, never rig/pod identities. Result terminals and standalone TUI views are opened explicitly.
 
 Read projected native inventory without cleanup, transcript/resume payloads or inferred namespace prefixes. Default observation uses the effective HOME's local TUI daemon record; plugin-configured/custom instances remain explicit alternatives. Never silently retarget writes: a different observation keeps operations locked until the user explicitly changes plugin-owned routing. Recheck the observation key before that setting change and bind scoped reviews/views to both instance and rig/pod identity. Preparation alone selects the observed source and may prepare a review for that exact daemon. An existing-home selection is not implicit permission to use the managed-daemon action.
 
@@ -182,6 +173,6 @@ CircleCI uses managed macOS ARM64 VMs with Xcode 26.4.1 / m4pro.medium. A pinned
 - Preserve reports, JUnit, step logs, and captures even on failure. Runner-level validation exceptions must create failed JUnit cases, not only a failed process exit. Clean up CI-owned application downloads after either outcome.
 - Do not upload profiles, HOME directories, credentials, private launch bundles, environment dumps or raw secret-scanner reports. Publication checks cover reachable history and the Git candidate set, including untracked first-commit files, and emit locations only.
 - Metadata-save or example-refresh failures must not hide a terminal operation that was already accepted; retain its receipt and warn against repeating it.
-- Use stable check IDs for no-kernel startup, first installation, both seats, attach/detach, explicit stop, template schemas, panel capture, and cleanup.
+- Use stable check IDs for no-kernel startup, first installation, both demo seats, standalone TUI, explicit stop, template schemas, panel capture, and cleanup.
 - Apply Orca 1.4.258's upstream E2E migration seed **only to a new empty test profile before its first launch**. Do not modify ordinary user profiles, running databases, or TCC. Do not describe it as a public skip CLI option.
 - Report local worker reproduction, YAML validation, and real hosted pipeline success separately. Do not automatically push, publish, or change branch protection.

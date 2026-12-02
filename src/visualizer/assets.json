@@ -24,26 +24,25 @@
   },
   "inputs": {
     "package-lock.json": "4a080c56fd939ec9d749e9380106fcebb93bea2eb182ef4fd5bfcc1a22561631",
-    "scripts/build-visualizer.mjs": "7330fab5ce16d904f3e2e214d4c857b6aa3853ee4b4f9b778e948917764b7d02",
-    "scripts/visualizer-inputs.mjs": "bbbad94634733c60a3002972848928bd77b087a6f2aeacaa6a0741130d7f514a",
+    "scripts/build-visualizer.mjs": "ef591f4147d4269c689bfcbbb1c323e41e15cbe2b753727891d0ad907cb978e5",
+    "scripts/visualizer-inputs.mjs": "a250ab90f108e80e0ecba5614b261e4635a057e00e4fc036da9613da19c064c0",
     "src/example-story.mjs": "a384d642674d6becf1df0a7054038fdb43c5d5c37ed669f224e1f06a161d5f2f",
-    "src/pi-export-guard.mjs": "376844cab5e6f26973ed7acf6ecc5cb84d4d8361ef026ce8dfa8e787190b62c5",
-    "src/pi-live-controller.ts": "00d7f5735c4fda56c2c3b4385fde2f11320643b731494f70f875f4f12ca3c426",
-    "src/pi-live-view.ts": "d36fb6193a3dd50f3b9ed9bc6006a247b543725f6f8d17f720e657fc46a2cd8c",
-    "src/pi-live.css": "5c29ad64b681a0826e07eebf49d0ffa094534a945a5a48e380ac067e539ace88",
-    "src/plugin-client.mjs": "70db8c8fd1012cc9a79b259c7f1a1df3f4618ef8d2d1a30d340800deba298278",
-    "src/plugin-state.mjs": "fda601f069f7b9b2cfd8928a68f311eac017b9d8285f5ed03db90052ee67abfe",
+    "src/pi-live-controller.ts": "966710b0933ae6282260a3c471dbf605ed16d2a5c9902f57f63295fa972acf93",
+    "src/pi-live-view.ts": "247a77a8f90dddd000314a6bc135d3776df896f0789b05cc1593779fefdb5511",
+    "src/pi-live.css": "30573a65bdff25e02e998c2d2af52b7b1e297a983013edb49329bfcd628f2116",
+    "src/plugin-client.mjs": "d5686961d3dac092b1265c7f4501670164aef21a209a8f281b7746edfc5b58bc",
+    "src/plugin-state.mjs": "44086a6d1c7a576a51e1a764ffd6d07da60c45c621ec6f6e923356b58b0678af",
     "src/plugin.css": "925773dd464d26502704c8e1b5b8c481bfafa173016d7171da564ff06f0b9cb9",
-    "src/plugin.html": "0a152989cab7e734315cde3b5f2da802c18088bf59eb8b9d59a650ff41290bbc",
+    "src/plugin.html": "84aeac20c57cad46428eeefb6ff5358061cff6af6f903e252dcb89081b309588",
     "src/pods.mjs": "0edc45a435123c4b9f75fe5aad682d6cdcb6772e9b5b317d833847f20c24f0c4",
     "src/refresh-loop.mjs": "cd7466eb5154e3f995bf84fcb8d98071440bef0fb76dc6bffa47041740c18bc7",
     "src/report-preview.mjs": "e477a0598d0e2f7c3b8063edf5b831ab5501f7d0bd8f75978aa44e74700d5604",
     "src/seat-instructions.mjs": "02a2ffe828246f42bc08614f99f867ff48a42d21cbb9251577b66cbab889b31e",
-    "src/seat-tasks.mjs": "6e77f46f44ad19b31d6afddd42bad2ea386ead67d860c40527b94cce90781512",
-    "src/topology-client.mjs": "661f8098fea89f4e6c539b94f05eccefb8f47320f987598d1c0010fbc6dfcb7e",
+    "src/seat-tasks.mjs": "763c0391ce8cb8d64347d3d99df08a3512cc71f597b5bf2b10448092a9b4a224",
+    "src/topology-client.mjs": "58b7c8c6243a94a58d1c66aac87259fbe3df16149fc2ef0b3a48a5847dde589a",
     "src/topology-view.mjs": "ec3ee814fd047308b171ed882b9bb25cdeeb5be281e1f9ef794f21b6ed1e10dc",
     "src/topology.css": "def7b65e9c48503446610ecde940fdb0befb3a06c4fd8c69bdfe0ad8908a3a8b",
-    "src/topology.html": "a85446b14a3c61bbf197ac90f1e1c763950398ab8bfc87175a633391dff31055",
+    "src/topology.html": "999a9ef05758147fe8ca3cd290351c61d452cff48f97380a4c7808b637e6ab52",
     "src/topology.mjs": "7ae3e8b782d2e52566b16ebd81d6b395586375f2524e7a0d7a38bb396c1ac788",
     "src/user-report-projection.mjs": "8f8e96a6375a459ea7f19dbbbd4a5a8dc1761e94417561f658475d31aed821ed",
     "src/workspace-labels.mjs": "8328b2fbb4c79221bfdbcdbba524e2c2f53ca48974cf5b548edaa943658ef6ec",
@@ -61,16 +60,16 @@
   "files": [
     {
       "path": "app.mjs",
-      "bytes": 233,
-      "sha256": "198ae1144a18555690202c46e88761312153bfc39a7c13659dc1cf61d5702a90"
+      "bytes": 203,
+      "sha256": "5821424b864b985ce1e5764b55ca9f6aa4aa8cb6f5b9c2ef0e23be583c363ece"
     },
     {
-      "path": "chunk-2CA7QXTE.mjs",
-      "bytes": 53333,
-      "sha256": "f278857439934dbfbf85b54b9854e719376d8035bd562045d480d4d2727e28b4"
+      "path": "chunk-UR6HPKQQ.mjs",
+      "bytes": 53014,
+      "sha256": "884790f00f5526a8995666a6ec9a3ce60a22f3429f760f283971d6a0408d71ed"
     },
     {
-      "path": "chunk-2CA7QXTE.mjs.LEGAL.txt",
+      "path": "chunk-UR6HPKQQ.mjs.LEGAL.txt",
       "bytes": 1607,
       "sha256": "040606585d34f128f73d049cd4fbff32482a1c6f9171e2e88727da46529e487a"
     },
@@ -1230,19 +1229,9 @@
       "sha256": "a6364a83c5214a631b3586fe99977bc5624a04102029672ad5fb2c07395ccf12"
     },
     {
-      "path": "pi-export-guard.js",
-      "bytes": 31545,
-      "sha256": "6f82e4a371d7b34ab3e2bd8d5c85f578e3060e11db03383db260f49028a00d34"
-    },
-    {
-      "path": "pi-export-guard.js.LEGAL.txt",
-      "bytes": 1607,
-      "sha256": "040606585d34f128f73d049cd4fbff32482a1c6f9171e2e88727da46529e487a"
-    },
-    {
       "path": "plugin.html",
-      "bytes": 20695,
-      "sha256": "c9e4f040d6b56b79a516f7093b8cc667ed3875ccadd51a2cc2550eca1b5ff315"
+      "bytes": 20728,
+      "sha256": "018169470c9cd8157b2e719ab83b7df9945a25e5b589eb05ea170543c4977cfd"
     },
     {
       "path": "topology.mjs",
@@ -1251,8 +1240,8 @@
     },
     {
       "path": "workspace.mjs",
-      "bytes": 111019,
-      "sha256": "acfc12eb7d0527f6452d8ab2d58a3d1c774f3d6f75f04c5aea6cd01221a11a05"
+      "bytes": 110149,
+      "sha256": "0286d7d2b0400df40a41fbb30b8c5476876399873e7bebc61d8c5cc1d353ff5b"
     }
   ]
 }

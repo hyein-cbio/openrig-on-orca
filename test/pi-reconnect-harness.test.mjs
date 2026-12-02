@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
-import vm from 'node:vm'
 import { readLivePiPanel } from '../scripts/pi-live-browser-state.mjs'
 import { devToolsPipe, instrumentReconnectWorker } from '../scripts/pi-live-reconnect.mjs'
 
@@ -155,50 +154,4 @@ test('instrumentReconnectWorker enforces probe state machine, gates setup.execut
   // Enforce the 256-call observation budget.
   for (let i = snap.calls.length; i < 256; i++) await handlers.get('pi-live.read')({ id: `r-${i}` }, ctx())
   await assert.rejects(handlers.get('pi-live.read')({ id: 'overflow' }, ctx()), /exceeded its call budget/)
-})
-
-test('pi-export-guard rejects missing or async marked renderers and blocks link/download clicks only', async () => {
-  const guardSource = await readFile(new URL('../src/visualizer/pi-export-guard.js', import.meta.url), 'utf8')
-
-  const makeContext = (marked) => {
-    const listeners = []
-    class FakeElement {
-      constructor(matches) { this._matches = matches }
-      closest(selector) { return this._matches.includes(selector) ? this : null }
-    }
-    const context = {
-      Element: FakeElement,
-      document: { addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture }) },
-      ...(marked === undefined ? {} : { marked })
-    }
-    context.globalThis = context
-    return { context, listeners, FakeElement }
-  }
-
-  assert.throws(() => vm.runInNewContext(guardSource, makeContext(undefined).context), /Unsupported Pi HTML renderer/)
-  assert.throws(() => vm.runInNewContext(guardSource, makeContext({}).context), /Unsupported Pi HTML renderer/)
-
-  const asyncEnv = makeContext({ parse: async () => '<p>async</p>' })
-  vm.runInNewContext(guardSource, asyncEnv.context)
-  assert.throws(() => asyncEnv.context.marked.parse('hi'), /Unsupported asynchronous Pi Markdown renderer/)
-
-  const syncEnv = makeContext({ parse: text => `<p>${text}</p>` })
-  vm.runInNewContext(guardSource, syncEnv.context)
-  assert.equal(syncEnv.listeners.length, 1)
-  assert.equal(syncEnv.listeners[0].type, 'click')
-  assert.equal(syncEnv.listeners[0].capture, true)
-
-  const dispatchClick = target => {
-    let prevented = false, stopped = false
-    syncEnv.listeners[0].fn({
-      target,
-      preventDefault: () => { prevented = true },
-      stopImmediatePropagation: () => { stopped = true }
-    })
-    return { prevented, stopped }
-  }
-
-  assert.deepEqual(dispatchClick(new syncEnv.FakeElement(['a[href],.download-json-btn'])), { prevented: true, stopped: true })
-  assert.deepEqual(dispatchClick(new syncEnv.FakeElement([])), { prevented: false, stopped: false })
-  assert.deepEqual(dispatchClick({ closest: () => ({}) }), { prevented: false, stopped: false })
 })

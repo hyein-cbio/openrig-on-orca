@@ -17,3 +17,15 @@
 /* Prompt layout adapted from Orca v1.4.263, MIT, Copyright (c) 2026 Lovecast Inc.
    See vendor/orca-native-chat/SOURCE.md and the packaged third-party notices. */
 #pi-live-log .pi-esp-user-bubble { max-inline-size: 80%; padding: 10px 14px }
+
+#fx-live-preview-toggle { align-self: start }
+#fx-live-preview-text {
+  max-block-size: min(30vh, 240px);
+  max-inline-size: 100%;
+  overflow: auto;
+  white-space: pre;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--orca-radius, 10px);
+  background: var(--canvas);
+}

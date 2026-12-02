@@ -105,8 +105,8 @@ test('live reports prove the selected runtime as well as lifecycle, capture and 
   latest.checks.push({ id: 'frozen-launch-version-guard' })
   assertLiveReport(latest, latestOptions)
   for (const [lane, laneOptions] of [[report, options], [latest, latestOptions]]) {
-    const checks = lane.checks.filter(check => check.id !== 'pi-html-controls')
-    assert.throws(() => assertLiveReport({ ...lane, checks }, laneOptions), /pi-html-controls/)
+    const checks = lane.checks.filter(check => check.id !== 'live-agent-controls')
+    assert.throws(() => assertLiveReport({ ...lane, checks }, laneOptions), /live-agent-controls/)
   }
   assert.throws(() => assertLiveReport({ ...latest, versions: report.versions }, latestOptions), /using OpenRig 0\.7\.26/)
   assert.throws(() => assertLiveReport(latest, { ...latestOptions, install: true }), /install-opened/)

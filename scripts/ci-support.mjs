@@ -101,7 +101,7 @@ export function assertPiReconnectReport(report) {
   if (report.checks.at(-1).id !== 'cleanup-complete') throw new Error('Live Pi reconnect cleanup must be the final check')
 }
 
-export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agents', 'existing-daemon-start', 'tui-console', 'example-opened', 'two-seats', 'pod-inventory', 'native-relationships', 'seat-attached', 'detach-preserves-seat', 'example-stopped', 'templates-validated', 'frozen-launch-review', 'frozen-terminal-launch', 'unified-panel', 'topology-layout', 'topology-drilldown', 'report-tooltip', 'user-report-cards', 'user-report-controls', 'tui-controls', 'instance-controls', 'seat-start-controls', 'messages-controls', 'pi-html-controls', 'refresh-render-stability', 'refresh-visibility', 'cleanup-complete']
+export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agents', 'existing-daemon-start', 'tui-console', 'example-opened', 'two-seats', 'pod-inventory', 'native-relationships', 'example-stopped', 'templates-validated', 'frozen-launch-review', 'frozen-terminal-launch', 'unified-panel', 'topology-layout', 'topology-drilldown', 'report-tooltip', 'user-report-cards', 'user-report-controls', 'tui-controls', 'instance-controls', 'seat-start-controls', 'live-agent-controls', 'messages-controls', 'refresh-render-stability', 'refresh-visibility', 'cleanup-complete']
 export function assertLiveReport(report, { install = false, nodeVersion = 'v22.23.4', rigVersion = OPENRIG_VERSION } = {}) {
   if (report.exitCode !== 0 || report.error) throw new Error('Live suite did not succeed')
   const frozenChecks = ['frozen-launch-review', 'frozen-terminal-launch']
