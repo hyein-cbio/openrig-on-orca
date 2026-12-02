@@ -1,6 +1,20 @@
 export const REFRESH_MS = 60000
 export const MAX_REFRESH_MS = 8 * REFRESH_MS
 
+const observationFormatter = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
+export function describeObservationTimes(seatsAt, relationsAt, now = Date.now()) {
+  const labels = [], exact = []
+  for (const [name, stamp] of [['Seats', seatsAt], ['Relationships', relationsAt]]) {
+    if (!Number.isFinite(stamp) || stamp <= 0 || stamp > 8.64e15) { labels.push(`${name}: no successful read`); continue }
+    const minutes = Math.floor((now - stamp) / REFRESH_MS)
+    const age = minutes < 1 ? 'just now' : minutes < 60 ? observationFormatter.format(-minutes, 'minute') :
+      minutes < 1440 ? observationFormatter.format(-Math.floor(minutes / 60), 'hour') : observationFormatter.format(-Math.floor(minutes / 1440), 'day')
+    labels.push(`${name}: ${age}`)
+    exact.push(`${name}: ${new Date(stamp).toLocaleString()}`)
+  }
+  return { text: labels.join(' · '), title: exact.join('\n') }
+}
+
 // One cancellable read at a time. No worker/action names, writes or catch-up bursts live in this loop.
 export function createRefreshLoop({ run, context, blocked, lastSuccess, changed = () => {}, clock = {} }) {
   const now = clock.now || Date.now, set = clock.setTimeout || setTimeout, clear = clock.clearTimeout || clearTimeout

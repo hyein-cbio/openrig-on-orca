@@ -3,7 +3,7 @@ import { EXAMPLE_STEPS } from './example-story.mjs'
 import { workspaceLabel, workspaceOptions } from './workspace-labels.mjs'
 import { instructionTextError } from './seat-instructions.mjs'
 import { canQueueTask, canStartSeat, canFollowPiSeat, canFollowFxSeat, managedAgent } from './seat-tasks.mjs'
-import { watchPanelVisibility } from './refresh-loop.mjs'
+import { describeObservationTimes, watchPanelVisibility } from './refresh-loop.mjs'
 import { createPiLiveController } from './pi-live-controller.ts'
 import { createPiLiveView } from './pi-live-view.ts'
 import { displayPodSnapshot, observeTopologySource, setReportReader, setPiLiveAction, updateObservationFreshness } from './topology-client.mjs'
@@ -301,7 +301,11 @@ function renderObservationStatus(state) {
   const current = session.observationStatus(), auto = state.autoRefresh, stamp = value => value ? new Date(value).toLocaleString() : 'No successful read'
   $('auto-refresh').checked = auto.enabled; $('auto-refresh').disabled = !state.host
   text('auto-refresh-status', !auto.enabled ? '' : auto.inFlight ? 'Refreshing read-only observations…' : auto.paused ? `Paused · ${auto.paused}` : `Next read: ${stamp(auto.nextAt)} · ${auto.failures ? `${2 ** auto.failures}-minute failure backoff` : '1-minute interval'}`)
-  text('observation-times', state.podKey ? `Seats: ${stamp(current.seatsAt)} · relationships: ${stamp(current.relationsAt)}` : '')
+  const times = $('observation-times'), age = state.podKey ? describeObservationTimes(current.seatsAt, current.relationsAt) : { text: '', title: '' }
+  if (times.textContent !== age.text) times.textContent = age.text
+  times.hidden = !state.podKey
+  if (!age.title) times.removeAttribute('title')
+  else if (times.getAttribute('title') !== age.title) times.setAttribute('title', age.title)
   const stale = Boolean(state.podKey && (current.seatsStale || current.relationsStale))
   show('observation-stale', stale)
   text('observation-stale', `${current.seatsStale ? 'Seats are stale/unverified. ' : ''}${current.relationsStale ? 'Relationships are stale/incomplete. ' : ''}${current.seatsError || current.relationsError || 'Data at least one minute old is not confirmed current state.'}`)

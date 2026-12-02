@@ -96,7 +96,11 @@ function adoptNativeTheme() {
   }
 }
 const dark = () => document.documentElement.classList.contains('dark') || (!document.documentElement.classList.contains('light') && matchMedia('(prefers-color-scheme: dark)').matches)
-const notice = message => { $('notice').textContent = message }
+function notice(message) {
+  const status = $('notice')
+  status.textContent = message
+  status.hidden = !message
+}
 function origin(kind) {
   const inventory = kind === 'inventory'
   $('topology-origin').textContent = inventory ? 'Observed snapshot' : 'Not live status'
@@ -153,7 +157,6 @@ export function updateObservationFreshness(value) {
   $('topology-origin').textContent = stale ? 'Stale / incomplete observation' : 'Observed snapshot'
   $('topology-origin').classList.toggle('stale', stale)
   $('inventory-legend').textContent = value?.relationsStale ? `Older / incomplete relationships · ${model.relationsStatus} snapshot` : `Native directed relationships · ${model.relationsStatus}`
-  if (stale) notice('Older or incomplete observation · see last successful seat/relationship times above. This is not confirmed current state.')
 }
 function updateMetadata(current, projection = projectTopology(current, navigation.rootKey)) {
   const scoped = projection.view.rootKey !== null || projection.nodes.length !== current.nodes.length
@@ -166,9 +169,10 @@ function updateMetadata(current, projection = projectTopology(current, navigatio
   $('empty').hidden = true; $('error').hidden = true
   $('warnings').replaceChildren(...current.warnings.map(message => { const li = document.createElement('li'); li.textContent = message; return li }))
   origin(current.source)
-  if (current.source === 'inventory') $('inventory-legend').textContent = `Native directed relationships · ${current.relationsStatus}`
-  $('export').disabled = dirty || pendingRender || !svg; notice(dirty ? 'Source changed · The map is the previous snapshot. Render to apply the source.' : current.source === 'inventory' ? `Native pod snapshot · ${new Date(current.observedAt).toLocaleString()}. Relationships: ${current.relationsStatus}${current.relationshipObservedAt ? ` · ${new Date(current.relationshipObservedAt).toLocaleString()}` : ''}. No connections were inferred.` : 'Ready · Declared topology only. Select an agent to inspect its settings.')
-  if (current.source === 'inventory') updateObservationFreshness(observationFreshness)
+  $('export').disabled = dirty || pendingRender || !svg
+  if (dirty) notice('Source changed · The map is the previous snapshot. Render to apply the source.')
+  else if (current.source === 'inventory') { updateObservationFreshness(observationFreshness); notice('') }
+  else notice('Ready · Declared topology only. Select an agent to inspect its settings.')
   // Completeness/timestamps can change without a geometry redraw. Keep exported
   // scope metadata in sync too; a prior complete SVG must not mask partial data.
   if (svg) {

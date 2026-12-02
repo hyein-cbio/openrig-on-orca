@@ -104,6 +104,7 @@ export async function topologyClientFixture() {
     observe({ members = seats, status = 'complete', notes = [], stamp = 1000, instance = 'fixture-instance' } = {}) {
       module.exports.displayPodSnapshot(pod, members, stamp, { ...relations, status, notes, observedAt: stamp }, null, instance)
     },
+    setFreshness(value) { module.exports.updateObservationFreshness(value) },
     theme() { themeListeners.get('theme')() },
     pauseNextRender() {
       const started = defer(), released = defer(); gate = { started, released }

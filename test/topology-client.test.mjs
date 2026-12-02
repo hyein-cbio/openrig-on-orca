@@ -20,6 +20,20 @@ test('Live Agent explicitly opens Pi and fx from inventory, not stale, YAML or u
   f.observe({ members: f.seats.map(s => ({ ...s, runtime: 'codex' })) }); await f.flush()
   assert.equal(button.hidden, true); assert.equal(button.disabled, true); button.fire('click'); assert.equal(calls.length, 2)
 })
+test('native topology omits the duplicate status line but flags stale observations without a redraw', async () => {
+  const f = await topologyClientFixture(), notice = f.element('notice'), origin = f.element('topology-origin')
+  f.observe(); await f.flush()
+  assert.equal(notice.hidden, true); assert.equal(notice.textContent, '')
+  assert.equal(origin.textContent, 'Observed snapshot')
+  const svg = f.svg
+  f.setFreshness({ seatsStale: true, relationsStale: true })
+  assert.equal(origin.textContent, 'Stale / incomplete observation')
+  assert.match(f.element('inventory-legend').textContent, /^Older \/ incomplete relationships/)
+  assert.equal(notice.hidden, true)
+  assert.equal(f.svg, svg); assert.equal(f.renderCalls.length, 1)
+  f.element('yaml-source').fire('input'); f.setFreshness({ seatsStale: true })
+  assert.equal(notice.hidden, false); assert.match(notice.textContent, /^Source changed/)
+})
 test('metadata-only refresh cannot enable export for a pending diagram render', async () => {
   const f = await topologyClientFixture(); f.observe(); await f.flush()
   const pending = f.pauseNextRender(); let timeout
@@ -133,7 +147,8 @@ for (const [initial, latest] of [['complete', 'partial'], ['partial', 'complete'
     assert.equal(f.element('topology-view-summary').textContent.includes('Relationship observation:'), latest !== 'complete')
     assert.match(f.svg.querySelector('desc').textContent, new RegExp(`Relationship observation: ${latest}`))
     assert.match(f.element('warnings').textContent, /Latest relationship observation/)
-    assert.match(f.element('notice').textContent, new RegExp(`Relationships: ${latest}`))
+    assert.match(f.element('inventory-legend').textContent, new RegExp(`· ${latest}$`))
+    assert.equal(f.element('notice').hidden, true)
     assert.equal(f.element('edge-count').textContent, latest === 'unavailable' ? '—' : latest === 'partial' ? '1 / 8 observed' : '1 / 8')
     await Promise.all(f.element('export').fire('click'))
     assert.equal(f.exported.length, 1)

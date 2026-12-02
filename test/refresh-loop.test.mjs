@@ -1,7 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRefreshLoop, REFRESH_MS, watchPanelVisibility } from '../src/refresh-loop.mjs'
+import { createRefreshLoop, describeObservationTimes, REFRESH_MS, watchPanelVisibility } from '../src/refresh-loop.mjs'
 import { testClock } from './refresh-clock.mjs'
+
+test('the observation-time row shows independent relative ages and preserves exact times in its tooltip', () => {
+  const seats = 1000, relations = 18000
+  const title = `Seats: ${new Date(seats).toLocaleString()}\nRelationships: ${new Date(relations).toLocaleString()}`
+  assert.deepEqual(describeObservationTimes(seats, relations, relations), { text: 'Seats: just now · Relationships: just now', title })
+  assert.deepEqual(describeObservationTimes(seats, relations, 61000), { text: 'Seats: 1 minute ago · Relationships: just now', title })
+  assert.equal(describeObservationTimes(seats, relations, 138000).text, 'Seats: 2 minutes ago · Relationships: 2 minutes ago')
+  assert.equal(describeObservationTimes(seats, relations, 7201000).text, 'Seats: 2 hours ago · Relationships: 1 hour ago')
+  assert.deepEqual(describeObservationTimes(0, null, 61000), { text: 'Seats: no successful read · Relationships: no successful read', title: '' })
+})
 
 test('refresh is opt-in, exactly one minute when healthy and exponential 2/4/8 minutes on failures', async () => {
   const clock = testClock(); let calls = 0, succeeds = true
