@@ -26,10 +26,10 @@ function updatePiLiveControl() {
   live.title = live.disabled ? `A visible panel and a verified Native ${runtime} seat are required.` : `Follow one Native ${runtime} seat without sending any input`
 }
 $('topology-pi-live').addEventListener('click', event => { const node = liveNode(); if (canOpenLive(node)) piLiveAction(node.key, event.currentTarget) })
-let reportReader = null, reportEpoch = 0, reportAnchor = null
+let reportReader = null, reportEpoch = 0, reportAnchor = null, reportAbort = null
 export function setReportReader(reader) { reportReader = typeof reader === 'function' ? reader : null; hideReport() }
 function hideReport() {
-  reportEpoch++; $('seat-report-tooltip').hidden = true; $('seat-report-tooltip').replaceChildren()
+  reportEpoch++; reportAbort?.abort(); reportAbort = null; $('seat-report-tooltip').hidden = true; $('seat-report-tooltip').replaceChildren()
   reportAnchor?.removeAttribute('aria-describedby'); reportAnchor = null
 }
 function placeReport(anchor) {
@@ -39,12 +39,12 @@ function placeReport(anchor) {
   tip.style.left = `${left}px`; tip.style.top = `${Math.max(12, Math.min(top, innerHeight - bounds.height - 12))}px`
 }
 async function showReport(node, anchor) {
-  hideReport(); const revision = reportEpoch, current = model, tip = $('seat-report-tooltip')
-  reportAnchor = anchor; anchor.setAttribute('aria-describedby', tip.id)
+  hideReport(); const revision = reportEpoch, current = model, tip = $('seat-report-tooltip'), abort = typeof AbortController === 'function' ? new AbortController() : null
+  reportAbort = abort; reportAnchor = anchor; anchor.setAttribute('aria-describedby', tip.id)
   const item = (tag, text) => { const element = document.createElement(tag); element.textContent = text; return element }
   tip.replaceChildren(item('strong', `${node.id} · Last outbound record`), item('p', 'Reading a bounded native outbox preview…')); tip.hidden = false; placeReport(anchor)
   let result
-  try { result = current?.source === 'inventory' && reportReader ? await reportReader(node.key) : { status: 'unverified', detail: 'No native report lookup is available for this declaration/standalone preview.' } }
+  try { result = current?.source === 'inventory' && reportReader ? await reportReader(node.key, abort?.signal) : { status: 'unverified', detail: 'No native report lookup is available for this declaration/standalone preview.' } }
   catch { result = { status: 'unverified', detail: 'Native report preview unavailable.' } }
   if (revision !== reportEpoch || current !== model || !anchor.isConnected) return
   tip.replaceChildren(item('strong', `${node.id} · ${result.status === 'recorded' ? result.kind || 'Recorded outbound message' : result.status === 'none' ? 'No recorded message found' : 'Preview unverified'}`))
@@ -54,7 +54,8 @@ async function showReport(node, anchor) {
   } else tip.append(item('p', String(result.detail || 'No verified preview.').slice(0, 700)))
   placeReport(anchor)
 }
-window.addEventListener('scroll', () => { if (reportAnchor && !$('seat-report-tooltip').hidden) { const box = reportAnchor.getBoundingClientRect(); if (box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) hideReport(); else placeReport(reportAnchor) } }, { capture: true }); window.addEventListener('resize', hideReport)
+const reportScrolled = () => { if (reportAnchor && !$('seat-report-tooltip').hidden) { const box = reportAnchor.getBoundingClientRect(); if (box.bottom < 0 || box.top > innerHeight || box.right < 0 || box.left > innerWidth) hideReport(); else placeReport(reportAnchor) } }
+window.addEventListener('scroll', reportScrolled, { capture: true }); window.addEventListener('resize', hideReport)
 const source = $('yaml-source'), viewport = $('viewport'), diagram = $('diagram')
 let model = null, selected = '', selectedKey = '', svg = null, svgText = '', natural = { width: 1, height: 1 }, scale = 1
 let epoch = 0, loadEpoch = 0, renderQueue = Promise.resolve(), pendingRender = false, dirty = false, directionChosen = false
@@ -295,17 +296,26 @@ $('export').addEventListener('click', async () => {
   } catch { reportSave('SVG could not be saved.') }
 })
 const themeChanged = () => { adoptNativeTheme(); if (model) { saveCamera(); scheduleRender({ restoreCamera: true }) } }
+const mediaQuery = matchMedia('(prefers-color-scheme: dark)')
 window.orca?.on?.('theme', themeChanged)
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeChanged)
+mediaQuery.addEventListener('change', themeChanged)
 let lastViewportWidth = 0, lastViewportHeight = 0
-new ResizeObserver(() => {
+const mapResize = new ResizeObserver(() => {
   const width = viewport.clientWidth, height = viewport.clientHeight, preferred = innerWidth < 700 ? 'TB' : 'LR'
   if (navigation.rootKey === null && !directionChosen && $('direction').value !== preferred) { saveCamera(); $('direction').value = preferred; if (model) scheduleRender({ restoreCamera: true }) }
   // Layout settling (e.g. the breadcrumb wrapping) must not overwrite a user's
   // zoom or a camera just restored by Back to main.
   else if (svg && cameraMode === 'fit' && (width !== lastViewportWidth || height !== lastViewportHeight)) fit()
   lastViewportWidth = width; lastViewportHeight = height
-}).observe(document.querySelector('.map-card'))
+})
+mapResize.observe(document.querySelector('.map-card'))
+window.addEventListener('beforeunload', () => {
+  hideReport()
+  mapResize.disconnect?.()
+  window.removeEventListener?.('scroll', reportScrolled, { capture: true })
+  window.removeEventListener?.('resize', hideReport)
+  mediaQuery.removeEventListener?.('change', themeChanged)
+})
 export function displayPodSnapshot(pod, seats = [], observedAt = Date.now(), relations = null, freshness = null, instanceKey = null) {
   loadEpoch++; observationFreshness = freshness
   if (!pod) {

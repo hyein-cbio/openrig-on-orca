@@ -280,3 +280,20 @@ test('remote workspace is rejected before discovering or executing local tools',
   assert.equal(host.callsOf('terminal.create').length, 0)
   await worker.deactivate()
 })
+
+test('seats.list and non-team setup operations do not invoke provider auth CLIs', async () => {
+  const row = { rigId: 'rig-1', rigName: 'demo', logicalId: 'dev.worker', podId: 'pod-1', podNamespace: 'dev', canonicalSessionName: 'dev-worker@demo', runtime: 'pi', sessionStatus: 'running', agentActivity: { state: 'idle' } }
+  const fixture = await daemonFixture([row])
+  const authMarker = path.join(fixture.root, 'auth-called')
+  const claude = path.join(fixture.root, 'claude')
+  await writeFile(claude, `#!/bin/sh\necho called > ${quote(authMarker)}\nexit 0\n`, { mode: 0o700 })
+  const config = configFrom({ ...fixture.config, provider: 'claude', extraPath: fixture.root })
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [workspace], truncated: false } }, storage: { 'config.v1': config } })
+  const worker = await mountWorker(workerModule, { host })
+  try {
+    await fixture.online()
+    assert.equal((await worker.request('seats.list')).seats.length, 1)
+    await worker.request('setup.prepare', { action: 'send-instruction', workspaceId: workspace.id, seatKey: JSON.stringify([row.rigId, row.logicalId]), message: 'Check without auth probe' })
+    await assert.rejects(readFile(authMarker, 'utf8'), /ENOENT/)
+  } finally { await worker.deactivate(); await rm(fixture.root, { recursive: true, force: true }) }
+})

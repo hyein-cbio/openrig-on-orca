@@ -179,4 +179,9 @@ test('ARM64 installOrca enforces platform, empty destination, HTTP status, check
   ]) {
     assert.throws(() => verifySignature(spoofed), /pinned publisher/)
   }
+
+  const source = await readFile(new URL('../ci/bootstrap-orca.mjs', import.meta.url), 'utf8')
+  for (const snippet of ["'/usr/bin/hdiutil'", "'/usr/bin/ditto'", "'/usr/bin/codesign'", 'MAX_DMG_BYTES']) {
+    assert.ok(source.includes(snippet), `Missing hardened bootstrap check: ${snippet}`)
+  }
 })

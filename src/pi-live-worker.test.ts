@@ -35,10 +35,10 @@ test('loaded Live Agent worker follows verified changes only within the exact Na
     await runner(exact, 'exact', 'compacted synthetic context '.repeat(1024)); await writeFile(path.join(home, 'daemon.json'), JSON.stringify({ host: '127.0.0.1', port: 17433, db: path.join(home, 'openrig.sqlite') }))
     const Database = require('better-sqlite3'), dbFile = path.join(home, 'openrig.sqlite'), db = new Database(dbFile)
     try {
-      db.exec('CREATE TABLE rigs(id TEXT,archived_at TEXT); CREATE TABLE nodes(id TEXT,rig_id TEXT,logical_id TEXT,pod_id TEXT,runtime TEXT); CREATE TABLE sessions(id INTEGER,node_id TEXT,session_name TEXT,resume_type TEXT,resume_token TEXT); CREATE TABLE bindings(node_id TEXT,tmux_session TEXT);')
+      db.exec('CREATE TABLE rigs(id TEXT,archived_at TEXT); CREATE TABLE nodes(id TEXT,rig_id TEXT,logical_id TEXT,pod_id TEXT,runtime TEXT); CREATE TABLE sessions(id TEXT,node_id TEXT,session_name TEXT,resume_type TEXT,resume_token TEXT); CREATE TABLE bindings(node_id TEXT,tmux_session TEXT);')
       db.prepare('INSERT INTO rigs VALUES (?,NULL)').run('rig-fixture')
       db.prepare('INSERT INTO nodes VALUES (?,?,?,?,?)').run('node-fixture', 'rig-fixture', 'dev.leader', 'pod-fixture', 'pi')
-      db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?)').run(1, 'node-fixture', session, 'pi_session_file', exact)
+      db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?)').run('zzzz-first-occupant', 'node-fixture', session, 'pi_session_file', exact)
       db.prepare('INSERT INTO bindings VALUES (?,?)').run('node-fixture', session)
     } finally { db.close() }
     const row = { rigId: 'rig-fixture', rigName: 'fixture', logicalId: 'dev.leader', podId: 'pod-fixture', podNamespace: 'dev', canonicalSessionName: session, runtime: 'pi', sessionStatus: 'running', agentActivity: { state: 'working' } }
@@ -75,7 +75,7 @@ test('loaded Live Agent worker follows verified changes only within the exact Na
     await writeFile(replacement, record('session', { version: 3, id: 'replacement' }) + entry('NEW OCCUPANT'))
     await runner(replacement, 'replacement')
     expectWaiting(await worker.request('pi-live.read', { id })) // The DB still names the old file.
-    change('INSERT INTO sessions VALUES (?,?,?,?,?)', 2, 'node-fixture', session, 'pi_session_file', replacement)
+    change('INSERT INTO sessions VALUES (?,?,?,?,?)', '0000-second-occupant', 'node-fixture', session, 'pi_session_file', replacement)
     assert.deepEqual((await worker.request('pi-live.read', { id })).events.map(e => e.text), ['NEW OCCUPANT'])
     await runner(replacement, 'replacement', undefined, 'another-launch')
     const rebound = await worker.request('pi-live.read', { id })

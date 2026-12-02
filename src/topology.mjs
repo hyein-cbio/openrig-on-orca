@@ -91,7 +91,7 @@ export function topologyMermaid(topology, direction = 'LR') {
   const lines = [`flowchart ${direction}`]
   if (topology.view?.hubs.length) lines.push('classDef topologyHub stroke:#7483ed,stroke-width:2px,stroke-dasharray:5 3')
   for (const pod of topology.pods) {
-    lines.push(`subgraph ${pod.uid}["${mermaidLabel(pod.label)}"]`, `direction ${direction}`)
+    lines.push(`subgraph ${pod.uid}["${mermaidLabel(text(pod.label, pod.id, 100))}"]`, `direction ${direction}`)
     for (const node of topology.nodes.filter(n => n.podId === pod.id)) {
       const label = [text(node.id, '', 40), text(node.runtime, '', 24), ...(node.model !== 'Not declared here' ? [text(node.model, '', 40)] : []), ...(topology.source === 'inventory' ? [text(`${node.status} · ${node.activity}${node.attention ? ' · attention' : ''}`, '', 60)] : []), ...(node.hubChildren ? [node.key === topology.view?.rootKey ? 'Focus root' : `Hub · ${node.hubChildren} direct targets`] : [])].map(mermaidLabel).join('<br/>')
       lines.push(`${node.uid}["${label}"]${topology.view?.hubs.includes(node.key) ? ':::topologyHub' : ''}`)
@@ -104,7 +104,7 @@ export function topologyMermaid(topology, direction = 'LR') {
     lines.push('%% Invisible layout links only; no relationship edges are implied.')
     for (let i = 1; i < topology.nodes.length; i++) lines.push(`${topology.nodes[i - 1].uid} ~~~ ${topology.nodes[i].uid}`)
   }
-  for (const edge of topology.edges) lines.push(`${edge.from} ${edge.kind === 'delegates_to' ? '-->' : '-.->'}|"${mermaidLabel(edge.kind.replaceAll('_', ' '))}"| ${edge.to}`)
+  for (const edge of topology.edges) lines.push(`${edge.from} ${edge.kind === 'delegates_to' ? '-->' : '-.->'}|"${mermaidLabel(text(edge.kind.replaceAll('_', ' '), 'relationship', 80))}"| ${edge.to}`)
   const source = lines.join('\n')
   if (source.length > 160000) problem('Diagram labels exceed the rendering budget; shorten the declared labels.')
   return source

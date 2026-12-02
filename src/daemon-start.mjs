@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
 import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir, uptime } from 'node:os'
@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { absolute, configFrom, discover, environment, fail, findExecutable, instanceDirectory, rigInvocation, run } from './runtime.mjs'
 
-const validPort = value => /^\d{4,5}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65534
+const validPort = value => /^[1-9]\d{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65534
 const absent = error => error?.code === 'ENOENT'
 const digest = value => createHash('sha256').update(value).digest('hex')
 async function canonicalHome(file, allowMissing) {
@@ -208,7 +208,11 @@ export async function recheckDaemonStart(config, snapshot, reviewed, options) {
 
 // Recheck in the result terminal as well as in the worker. Native still owns its
 // locks and opens the path itself; the checks do not make that handoff atomic.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isEntry = () => {
+  if (!process.argv[1]) return false
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
+if (isEntry()) {
   try {
     const [mode, file, expected, encoded] = process.argv.slice(2)
     if (mode !== 'check-reviewed-start' || !path.isAbsolute(file || '') || !/^(?:absent|[a-f0-9]{64})$/.test(expected || '')) throw new Error('Invalid reviewed start guard')

@@ -48,8 +48,8 @@ test('never-started, failed or identity-mismatched reads remain partial/unknown,
 test('cross-pod endpoints are omitted explicitly and disagreements/building are partial', async () => {
   const f = await fixture()
   try {
-    const result = await readPodRelations(f.config, f.snapshot, f.input, { execute: f.execute, read: async (_, session) => session === rows[0].canonicalSessionName ? { ...data('dev.lead'), edges: { outgoing: [edge, { kind: 'can_observe', to: { logicalId: 'other.worker' } }], incoming: [] } } : { ...data('dev.builder'), rosterState: 'building', edges: { outgoing: [], incoming: [] } } })
-    assert.equal(result.status, 'partial'); assert.equal(result.edges.length, 1); assert.equal(result.omittedEdges, 1)
+    const result = await readPodRelations(f.config, f.snapshot, f.input, { execute: f.execute, read: async (_, session) => session === rows[0].canonicalSessionName ? { ...data('dev.lead'), edges: { outgoing: [edge, { kind: 'can_observe', to: { logicalId: 'other.worker' } }, { kind: 'delegates_to', to: { rigId: 'rig-1', podId: 'other-pod', logicalId: 'dev.builder' } }, { kind: 'delegates_to', to: { rigId: 'other-rig', podId: 'pod-1', logicalId: 'dev.builder' } }], incoming: [] } } : { ...data('dev.builder'), rosterState: 'building', edges: { outgoing: [], incoming: [] } } })
+    assert.equal(result.status, 'partial'); assert.equal(result.edges.length, 1); assert.equal(result.omittedEdges, 3)
     assert.ok(result.notes.some(n => n.includes('outside this selected pod')))
     const zero = await readPodRelations(f.config, f.snapshot, f.input, { execute: f.execute, read: async (_, s) => ({ ...data(s === rows[0].canonicalSessionName ? 'dev.lead' : 'dev.builder'), edges: { outgoing: [], incoming: [] } }) })
     assert.equal(zero.status, 'complete'); assert.deepEqual(zero.edges, []); assert.ok(zero.notes.some(n => n.includes('no same-pod relationships')))

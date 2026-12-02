@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -92,7 +93,11 @@ export async function checkSecrets(root, output, { execute = exec, binary = 'git
   }
   return result
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isEntry = () => {
+  if (!process.argv[1]) return false
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
+if (isEntry()) {
   const result = await checkSecrets(process.cwd(), path.resolve('ci-results/secrets'), { bootstrap: process.argv.includes('--bootstrap') })
   console.log(JSON.stringify(result, null, 2))
   process.exitCode = result.ok ? 0 : 1

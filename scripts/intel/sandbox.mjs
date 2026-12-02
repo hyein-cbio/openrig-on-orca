@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Opt-in Intel driver: the original sandbox remains byte-for-byte unchanged.
+import { realpathSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -58,8 +59,8 @@ export async function runIntelSandbox(argv) {
     // No detached harness process can outlive this wrapper. SIGTERM unwinds its own finally.
     await runHarnessInProcess(driver)
     if (process.exitCode) return process.exitCode
-    assertIntelReport(JSON.parse(await readFile(path.resolve(output, 'report.json'), 'utf8')), { install: argv.includes('--install') })
+    assertIntelReport(JSON.parse(await readFile(path.resolve(output, 'report.json'), 'utf8')), { install: argv.includes('--install'), nodeVersion: process.version })
     return 0
   } finally { await rm(directory, { recursive: true, force: true }) }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await runIntelSandbox(process.argv.slice(2))
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) process.exitCode = await runIntelSandbox(process.argv.slice(2))

@@ -26,6 +26,7 @@ test('missing TUI record requires an entered port; fresh configured instance use
   const tui = await inspectDaemonTarget(f.config, 'tui', undefined, options)
   assert.equal(tui.home, f.home); assert.equal(tui.status, 'port-required'); assert.equal(tui.port, ''); assert.deepEqual(probes, [])
   assert.equal((await inspectDaemonTarget(f.config, 'tui', '22', options)).status, 'port-required')
+  assert.equal((await inspectDaemonTarget(f.config, 'tui', '07433', options)).status, 'port-required')
   const managed = await inspectDaemonTarget(f.config, 'configured', undefined, options)
   assert.equal(managed.home, path.join(f.config.root, 'instance')); assert.equal(managed.port, '43811'); assert.equal(managed.status, 'startable')
   await assert.rejects(access(managed.home), { code: 'ENOENT' })
@@ -84,6 +85,10 @@ test('the result terminal refuses in-place rewrites of a reviewed existing datab
   await writeFile(f.rig, "console.log('fixture replacement invoked')\n")
   const replaced = await run('/bin/sh', ['-c', second.command])
   assert.equal(replaced.ok, false); assert.match(replaced.stderr, /OpenRig executable changed/); assert.equal(replaced.stdout, '')
+  const link = path.join(f.root, 'daemon-start-link.mjs')
+  await symlink(path.resolve('src/daemon-start.mjs'), link)
+  const viaSymlink = await run(process.execPath, [link, 'check-reviewed-start', '/nonexistent', 'not-a-hash', '{}'])
+  assert.equal(viaSymlink.ok, false); assert.match(viaSymlink.stderr, /new daemon start review/)
 })
 
 test('a configured existing home can be reviewed explicitly but a mismatched native port, live PID or custom DB cannot', async t => {

@@ -250,3 +250,11 @@ test('sandboxCleanupVerified rejects malformed receipts and cleanupIntelStaging 
   assert.equal(summary.stagingCleanup, 'complete')
   assert.equal(summary.steps.at(-1).ok, true)
 })
+
+test('Intel CI runner forwards actual Node version to validateCell and assertIntelReport', async () => {
+  const runner = await readFile(path.join(root, 'ci/intel/run-ci.mjs'), 'utf8')
+  const sandbox = await readFile(path.join(root, 'scripts/intel/sandbox.mjs'), 'utf8')
+  assert.match(runner, /validateCell\(suite, version, process\.version\)/)
+  assert.match(runner, /assertIntelReport\(report, \{ install: true, nodeVersion: process\.version \}\)/)
+  assert.match(sandbox, /assertIntelReport\([^\n]*nodeVersion: process\.version/)
+})

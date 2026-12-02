@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -98,4 +99,4 @@ export async function buildVisualizer() {
     return { files: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0), dependencies: versions, noticePackages: packages.length }
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) console.log(JSON.stringify(await buildVisualizer(), null, 2))
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) console.log(JSON.stringify(await buildVisualizer(), null, 2))

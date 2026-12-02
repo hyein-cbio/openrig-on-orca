@@ -303,7 +303,7 @@ if (args[0] === '--version' || (args[0] === 'ps' && args.includes('--no-cleanup'
 
   const verifyToken = file => database(db => {
     const observed = db.prepare(`SELECT s.id, s.node_id, s.session_name, s.resume_type, s.resume_token, b.tmux_session
-      FROM sessions s JOIN bindings b ON b.node_id = s.node_id WHERE s.node_id = ? ORDER BY s.id DESC LIMIT 1`).get(nodeId)
+      FROM sessions s JOIN bindings b ON b.node_id = s.node_id WHERE s.node_id = ? ORDER BY s.rowid DESC LIMIT 1`).get(nodeId)
     assert.deepEqual(observed, { id: occupant, node_id: nodeId, session_name: session, resume_type: 'pi_session_file', resume_token: file, tmux_session: session })
   })
   return {

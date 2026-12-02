@@ -35,10 +35,17 @@ function availability(ready, fallback, detail = '') {
 }
 function list(id, values) { $(id).replaceChildren(...values.map(value => element('li', String(value)))) }
 function inputValue(id, value) { if ($(id).value !== String(value ?? '')) $(id).value = value ?? '' }
+const choiceSignatures = new Map()
 function choices(id, items, value, placeholder) {
-  const options = [Object.assign(document.createElement('option'), { value: '', textContent: placeholder })]
-  for (const item of items) options.push(Object.assign(document.createElement('option'), { value: item.value, textContent: item.label, disabled: item.disabled === true }))
-  $(id).replaceChildren(...options); $(id).value = value
+  const select = $(id)
+  const signature = JSON.stringify([placeholder, items.map(item => [item.value, item.label, item.disabled === true])])
+  if (choiceSignatures.get(id) !== signature) {
+    choiceSignatures.set(id, signature)
+    const options = [Object.assign(document.createElement('option'), { value: '', textContent: placeholder })]
+    for (const item of items) options.push(Object.assign(document.createElement('option'), { value: item.value, textContent: item.label, disabled: item.disabled === true }))
+    select.replaceChildren(...options)
+  }
+  if (select.value !== value) select.value = value
 }
 const bridge = window.orca?.plugin?.request ? (name, input, options) => window.orca.plugin.request(name, input, options) : null
 let ageTimer = null, disposed = false
@@ -85,7 +92,7 @@ $('pi-live-resume').addEventListener('click', () => { if (live.resume()) liveVie
 $('fx-live-preview-toggle').addEventListener('click', live.toggleTerminalPreview)
 let renderedInventory, renderedPodKey, renderedDiagramSource, renderedRelations, renderedObservation, renderedUserReports, renderedReviewId
 observeTopologySource(source => session.setDiagramSource(source))
-setReportReader(key => session.readReport(key))
+setReportReader((key, signal) => session.readReport(key, signal))
 const inputBindings = { 'instruction-recipient': 'instructionSeat', 'instruction-text': 'instruction', 'task-recipient': 'taskSeat', 'task-summary': 'summary', 'task-body': 'body', 'team-spec': 'spec' }
 for (const [id, key] of Object.entries(inputBindings)) $(id).addEventListener(['instruction-recipient', 'task-recipient'].includes(id) ? 'change' : 'input', event => session.editInput(key, event.target.value))
 for (const [key, label] of CONFIG_FIELDS) {
@@ -113,12 +120,12 @@ $('save-provider').addEventListener('click', session.save)
 $('save-paths').addEventListener('click', session.save)
 $('go-dashboard').addEventListener('click', () => { if (session.viewSelectedDashboard()) $('view-dashboard').focus() })
 $('change-instance').addEventListener('click', () => { if (session.switchView('preparation')) ($('pod-instance-source').disabled ? $('view-preparation') : $('pod-instance-source')).focus() })
-$('check-instance').addEventListener('click', session.refreshPods)
+$('check-instance').addEventListener('click', () => session.refreshPods())
 $('tui-start-port').addEventListener('input', event => session.editTuiPort(event.target.value))
 const openSelectedTui = () => { const c = session.state.inventory?.connection; if (c) void session.prepare('console', { consoleSource: c.source, instanceKey: c.key }) }
 for (const id of ['open-selected-tui', 'open-observed-tui']) $(id).addEventListener('click', openSelectedTui)
-$('refresh-seats').addEventListener('click', session.refreshPods)
-$('refresh-pods').addEventListener('click', session.refreshPods)
+$('refresh-seats').addEventListener('click', () => session.refreshPods())
+$('refresh-pods').addEventListener('click', () => session.refreshPods())
 $('auto-refresh').addEventListener('change', event => session.setAutoRefresh(event.target.checked))
 $('dashboard-pod').addEventListener('change', event => { if (session.selectPod(event.target.value)) void session.refreshRelations() })
 $('pod-instance-source').addEventListener('change', event => { void session.selectInventorySource(event.target.value) })
@@ -127,7 +134,7 @@ $('seat-start-connect').addEventListener('click', session.connectInventory)
 $('messages-dashboard').addEventListener('click', () => {
   if (session.switchView('dashboard')) ($('dashboard-pod').disabled ? $('view-dashboard') : $('dashboard-pod')).focus()
 })
-$('messages-refresh').addEventListener('click', session.refreshPods)
+$('messages-refresh').addEventListener('click', () => session.refreshPods())
 $('messages-connect').addEventListener('click', session.connectInventory)
 $('reporting-seat').addEventListener('change', event => session.selectReportingSeat(event.target.value))
 $('user-report-sources').addEventListener('input', event => session.editRequestSources(event.target.value))
@@ -168,22 +175,28 @@ function renderSeatStarts(state) {
   text('seat-start-status', [`${candidates.length} eligible`, reasons[0]].filter(Boolean).join(' · '))
   show('seat-start-connection', mismatch)
   $('seat-start-connect').disabled = !state.host || state.busy || session.dirty() || Boolean(state.observation.seatsError)
-  $('seat-start-list').replaceChildren(...rows.map(seat => {
+  const list = $('seat-start-list'), active = document.activeElement
+  const startSeatToRefocus = list.contains(active) ? active.dataset?.seatKey : null
+  let replacement
+  list.replaceChildren(...rows.map(seat => {
     const row = element('div', undefined, 'seat-start-row')
     row.append(element('strong', seat.logicalId), element('small', `Recorded state: ${seat.status} · ${seat.runtime}`))
     if (canStartSeat(seat)) {
       const start = actionButton(`Review start · ${seat.logicalId}`, 'launch-seat', { seatKey: seat.key })
       start.classList.add('primary'); start.dataset.seatKey = seat.key; row.append(start)
+      if (seat.key === startSeatToRefocus && !start.disabled) replacement = start
     } else row.append(element('small', !managedAgent(seat) ? 'Start unavailable for this seat or runtime.' : seat.attention || seat.lifecycle === 'attention_required' ? 'Attention is required; inspect the native TUI.' : seat.status === 'running' || seat.lifecycle === 'running' ? 'Already running.' : 'Cannot start in this state.'))
     return row
   }))
+  if (startSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true })
 }
 function renderSeats(state) {
   const pod = session.selectedPod(), rows = session.podSeats(), liveAvailable = Boolean(liveVisible() && canStartFollowing() && liveConnection(state, pod))
   text('selected-pod-heading', pod ? `${pod.label} · seat snapshot` : 'Seats')
   const list = $('live-seats'), active = document.activeElement
   const liveSeatToRefocus = list.contains(active) ? active.dataset?.liveSeat : null
-  const restoreFocus = replacement => { if (liveSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
+  const startSeatToRefocus = list.contains(active) && active.dataset?.operation === 'launch-seat' ? active.dataset.seatKey : null
+  const restoreFocus = replacement => { if (liveSeatToRefocus || startSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
   if (!pod || !rows.length) {
     list.replaceChildren(element('p', !pod ? 'Choose a pod to view seats.' : 'No seats observed.'))
     restoreFocus(); return
@@ -193,7 +206,9 @@ function renderSeats(state) {
     const card = element('article', undefined, 'seat-card')
     card.append(element('h3', `${seat.rigName} / ${seat.logicalId}`), element('p', `Status summary: ${seat.status}${seat.attention ? ' · attention requested' : ''}`, 'seat-lifecycle'), element('p', `Activity: ${seat.activity} · Runtime: ${seat.runtime}`, 'seat-activity'), element('code', seat.session || 'No session yet'))
     const actions = element('div', undefined, 'toolbar')
-    actions.append(actionButton('Review seat start', 'launch-seat', { seatKey: seat.key }))
+    const start = actionButton('Review seat start', 'launch-seat', { seatKey: seat.key })
+    if (seat.key === startSeatToRefocus && !start.disabled) replacement = start
+    actions.append(start)
     if (seat.runtime === 'pi' || seat.runtime === 'fx') {
       const fx = seat.runtime === 'fx'
       const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !(fx ? canFollowFxSeat(seat) : canFollowPiSeat(seat))
@@ -406,11 +421,11 @@ const barSize = new ResizeObserver(([entry]) => {
 })
 barSize.observe(document.querySelector('.panel-bar'))
 render(session.state)
-function syncAgeClock() {
+function syncAgeClock(refresh = false) {
   if (ageTimer !== null) { clearTimeout(ageTimer); ageTimer = null }
   if (disposed || !session.state.autoRefresh.visible || session.state.view !== 'dashboard') return
-  renderObservationStatus(session.state)
-  ageTimer = setTimeout(syncAgeClock, 15000) // Labels only; never a worker request or DAG redraw.
+  if (refresh) renderObservationStatus(session.state)
+  ageTimer = setTimeout(() => syncAgeClock(true), 15000) // Labels only; never a worker request or DAG redraw.
 }
 const visibility = watchPanelVisibility({ document, window, IntersectionObserver: window.IntersectionObserver, changed: (visible, known) => session.setPanelVisibility(visible, known) })
 window.addEventListener('pagehide', () => { if (ageTimer !== null) clearTimeout(ageTimer); ageTimer = null })

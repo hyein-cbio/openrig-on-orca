@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { open, stat, type FileHandle } from 'node:fs/promises'
+import { lstat, open, type FileHandle } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import type { PiLiveEvent } from './protocol'
 
@@ -146,7 +146,7 @@ export async function readPiLiveTail(identity: FileIdentity, cursor: PiLiveCurso
     if (!snapshot.equals(await range(fd, prefixStart, snapshot.length, signal))) throw changed()
     const committed = prefixLength + consumed
     const anchor = checkpoint(snapshot.subarray(Math.max(0, committed - CHECKPOINT_BYTES), committed))
-    const after = await stat(identity.file)
+    const after = await lstat(identity.file)
     if (!matches(after) || after.size < before.size || after.size === before.size && (after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs)) throw changed()
     signal.throwIfAborted()
     // Keep the size from before the read so a concurrent append is eligible next time.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureTmux } from '../ensure-tmux.mjs'
@@ -19,7 +20,7 @@ export async function ensureIntelTmux(options = {}) {
     throw error
   }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   if (process.argv.length !== 2) throw new Error('Intel tmux preflight accepts no installation flags')
   console.log(JSON.stringify(await ensureIntelTmux(), null, 2))
 }

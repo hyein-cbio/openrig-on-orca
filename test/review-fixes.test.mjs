@@ -11,6 +11,7 @@ import { formatSandboxError, invokeOrcaJson } from '../scripts/ci-support.mjs'
 import { devToolsPipe, runReconnectGate } from '../scripts/pi-live-reconnect.mjs'
 import { configFrom, environment } from '../src/runtime.mjs'
 import { persistTerminalReceipt } from '../src/terminal-receipt.mjs'
+import { queryPiIdentity } from '../src/pi-session-native.mjs'
 
 test('tilde extraPath entries are stored expanded and used by executable discovery', () => {
   const config = configFrom({ extraPath: '~/tools/bin' })
@@ -268,4 +269,23 @@ test('reconnect gate cancels a live Orca CLI subprocess probe at the real deadli
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
   }
+})
+
+test('queryPiIdentity selects the latest occupant by rowid rather than lexicographic MAX(id)', () => {
+  let sqlObserved = ''
+  const db = {
+    prepare(sql) {
+      if (sql.includes('FROM nodes')) sqlObserved = sql
+      return {
+        all() {
+          return [{ nodeId: 'node-1', rigId: 'rig-1', logicalId: 'dev.lead', podId: 'pod-1', runtime: 'pi', occupantId: '0000-new-uuid', session: 'lead@rig', resumeType: 'pi_session_file', file: '/tmp/home/state/pi/lead@rig/sessions/new.jsonl', binding: 'lead@rig' }]
+        },
+        get() { return null }
+      }
+    }
+  }
+  const identity = queryPiIdentity(db, '/tmp/home', { rigId: 'rig-1', logicalId: 'dev.lead', podId: 'pod-1', session: 'lead@rig' })
+  assert.match(sqlObserved, /s\.rowid=\(SELECT MAX\(s2\.rowid\) FROM sessions s2 WHERE s2\.node_id=n\.id\)/)
+  assert.doesNotMatch(sqlObserved, /MAX\(s2\.id\)/)
+  assert.equal(identity.occupantId, '0000-new-uuid')
 })

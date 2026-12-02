@@ -350,3 +350,46 @@ test('unsaved configuration and busy work block review, navigation and accidenta
   assert.equal(f.state.plan, null); assert.equal(f.session.canPrepare('install-tmux'), false)
   const count = f.calls.length; await f.session.scan(); assert.equal(f.calls.length, count); assert.match(f.state.error, /Save configuration/)
 })
+test('disposal stops chained RPCs in scan, loadPods and confirm without repopulating state', async () => {
+  let finishScan
+  const f1 = fixture({ 'environment.scan': () => new Promise(resolve => { finishScan = resolve }) })
+  const scanning = f1.session.scan()
+  f1.session.dispose()
+  finishScan(structuredClone(env))
+  await scanning
+  assert.deepEqual(f1.calls.map(c => c.name), ['environment.scan'])
+  assert.equal(f1.state.env, null); assert.equal(f1.state.inventory, null)
+
+  let finishExec
+  const f2 = fixture({
+    'setup.prepare': input => plan({ action: input.action, example: { id: 'abcdef012345', kind: 'claude' } }),
+    'setup.execute': () => new Promise(resolve => { finishExec = resolve })
+  })
+  await ready(f2)
+  await f2.session.prepare('example-claude')
+  const confirming = f2.session.confirm()
+  const countBeforeDispose = f2.calls.length
+  f2.session.dispose()
+  finishExec({ terminalId: 'term-after-dispose', visibility: 'shown' })
+  await confirming
+  assert.equal(f2.calls.length, countBeforeDispose, 'Must not invoke examples.list after dispose')
+  assert.equal(f2.state.receipt, null); assert.equal(f2.state.task, null)
+})
+test('aborted hover report previews are not cached as unverified', async () => {
+  let calls = 0, finishFirst
+  const f = fixture({
+    'seat.report': () => {
+      calls++
+      if (calls === 1) return new Promise(resolve => { finishFirst = resolve })
+      return { instanceKey: 'a'.repeat(64), podKey: f.state.podKey, seatKey: seat.key, observedAt: Date.now(), status: 'recorded', preview: 'Recovered body', totalBytes: 14, truncated: false }
+    }
+  })
+  await ready(f)
+  const hover = new AbortController()
+  const first = f.session.readReport(seat.key, hover.signal)
+  hover.abort()
+  finishFirst({ instanceKey: 'a'.repeat(64), podKey: f.state.podKey, seatKey: seat.key, observedAt: Date.now(), status: 'recorded', preview: 'Late body', totalBytes: 9, truncated: false })
+  assert.equal((await first).status, 'unverified')
+  const second = await f.session.readReport(seat.key)
+  assert.equal(second.status, 'recorded'); assert.equal(second.preview, 'Recovered body'); assert.equal(calls, 2)
+})

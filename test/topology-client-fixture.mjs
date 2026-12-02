@@ -82,9 +82,9 @@ export async function topologyClientFixture() {
     }
   }
   const module = { exports: {} }
-  runInNewContext(await compiled, { module, document, window, __mermaid: mermaid, __purify: { sanitize: value => value }, DOMParser,
+  runInNewContext(await compiled, { module, document, window, __mermaid: mermaid, __purify: { sanitize: value => value }, DOMParser, AbortController,
     getComputedStyle: () => ({ getPropertyValue: () => '' }), CSS: { supports: () => false },
-    matchMedia: () => ({ matches: false, addEventListener() {} }), ResizeObserver: class { constructor(listener) { resizeViewportListener = listener } observe() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), ResizeObserver: class { constructor(listener) { resizeViewportListener = listener } observe() {} disconnect() {} },
     innerWidth: 1200, innerHeight: 900, TextEncoder, TextDecoder, console }, { filename: 'topology-client-fixture.cjs' })
   const ids = ['root', 'hub', ...Array.from({ length: 7 }, (_, i) => `worker${i}`)]
   const seats = ids.map(id => ({ key: JSON.stringify(['rig-fixture', id]), rigId: 'rig-fixture', rigName: 'Fixture', logicalId: id,

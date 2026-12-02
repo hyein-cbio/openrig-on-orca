@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http'
+import { realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +13,7 @@ export async function startTopologyPreview(port = 0) {
   const routes = new Map([['/topology.html', path.join(root, 'src', 'topology.html')], ['/topology.css', path.join(root, 'src', 'topology.css')], ['/plugin.css', path.join(root, 'src', 'plugin.css')], ['/pi-live.css', path.join(root, 'src', 'pi-live.css')]])
   for (const file of assets.files) routes.set(`/visualizer/${file.path}`, path.join(root, 'src', 'visualizer', file.path))
   const server = createServer(async (request, response) => {
-    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'none'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'none'; media-src 'none'; font-src 'self'; connect-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")
     response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Cache-Control', 'no-store')
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return }
@@ -30,7 +31,7 @@ export async function startTopologyPreview(port = 0) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve) })
   return { server, url: `http://127.0.0.1:${server.address().port}/` }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   const preview = await startTopologyPreview(Number(process.argv[2] || 0))
   console.log(JSON.stringify({ url: preview.url, readOnly: true, uploads: false }))
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { preview.server.closeAllConnections(); preview.server.close() })

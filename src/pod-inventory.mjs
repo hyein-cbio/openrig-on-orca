@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -12,9 +13,14 @@ export async function podConnection(config, source = 'tui', base = process.env) 
   let record, canonical
   try {
     canonical = await realpath(home)
-    const file = await open(path.join(canonical, 'daemon.json'), 'r')
-    try { const bytes = Buffer.alloc(16385), result = await file.read(bytes, 0, bytes.length, 0); if (result.bytesRead > 16384) throw new Error('Daemon record too large'); record = JSON.parse(bytes.subarray(0, result.bytesRead).toString('utf8')) }
-    finally { await file.close() }
+    const file = await open(path.join(canonical, 'daemon.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.size > 16384) throw new Error('Invalid daemon record')
+      const bytes = Buffer.alloc(16385), result = await file.read(bytes, 0, bytes.length, 0)
+      if (result.bytesRead > 16384) throw new Error('Daemon record too large')
+      record = JSON.parse(bytes.subarray(0, result.bytesRead).toString('utf8'))
+    } finally { await file.close() }
   }
   catch { throw fail('daemon_unavailable', 'No readable daemon record exists for this instance. Nothing was started; choose another source or configure its existing OpenRig home.') }
   if (!Number.isInteger(record.port) || record.port < 1024 || record.port > 65534 || !['127.0.0.1', 'localhost', undefined].includes(record.host)) throw fail('invalid_instance', 'The daemon record does not describe a supported local loopback instance')

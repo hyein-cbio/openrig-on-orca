@@ -78,8 +78,9 @@ test('labels cannot introduce Mermaid directives, HTML, Markdown math, links or 
   const safe = mermaidLabel(label)
   assert.equal(/["\\<>%$#`|{}&]/.test(safe), false)
   const result = parseTopology(SAMPLE_TOPOLOGY)
-  result.pods[0].label = label; result.nodes[0].id = label; result.edges[0].kind = label
+  result.pods[0].label = `\u202e${label}`; result.nodes[0].id = label; result.edges[0].kind = `\u202e${label}`
   const source = topologyMermaid(result)
+  assert.equal(source.includes('\u202e'), false)
   assert.equal(source.includes('<script>'), false); assert.equal(source.includes('%%{'), false)
   assert.equal(source.split('\n').some(line => line.startsWith('click ')), false)
   assert.equal((source.match(/subgraph /g) || []).length, 1)
@@ -124,6 +125,13 @@ test('the unified HTML contains exactly three internal tabs and embeds topology 
   assert.match(html, /NATIVE PI \/ READ ONLY/)
   assert.equal(/<iframe|TOPOLOGY_CONTENT/.test(html), false)
   assert.match(html, /src="\.\/workspace\.mjs"/)
+  for (const file of ['src/plugin.html', 'src/topology.html', 'src/visualizer/plugin.html']) {
+    const content = await readFile(path.join(root, file), 'utf8')
+    assert.match(content, /default-src 'self'/)
+    assert.match(content, /script-src 'self'/)
+    assert.match(content, /worker-src 'none'/)
+    assert.match(content, /media-src 'none'/)
+  }
 })
 test('fx Terminal preview starts hidden with an explicit read-only disclosure', async () => {
   const html = await readFile(path.join(root, 'src', 'plugin.html'), 'utf8')

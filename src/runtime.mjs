@@ -32,7 +32,7 @@ export function configFrom(input = {}) {
     }
     result[key] = value.trim()
   }
-  if (!/^\d+$/.test(result.daemonPort) || Number(result.daemonPort) < 1024 || Number(result.daemonPort) > 65534) throw fail('invalid_config', 'daemonPort must be between 1024 and 65534')
+  if (!/^[1-9]\d{3,4}$/.test(result.daemonPort) || Number(result.daemonPort) < 1024 || Number(result.daemonPort) > 65534) throw fail('invalid_config', 'daemonPort must be between 1024 and 65534')
   if (!PROVIDERS.includes(result.provider)) throw fail('invalid_config', 'Choose none, claude, codex or both')
   for (const key of ['root', 'nodePath', 'npmPath', 'rigPath', 'tmuxPath', 'homePath', 'codexHome', 'claudeConfigDir', 'instanceHome']) {
     if (result[key]) result[key] = absolute(result[key], key)
@@ -56,7 +56,7 @@ export function environment(config, base = process.env) {
     path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
   const env = { ...base, HOME: home, OPENRIG_HOME: instanceDirectory(config), PATH: bins.filter(Boolean).join(path.delimiter) }
   // Never inherit another seat's identity, instance endpoint, or tmux client context.
-  for (const key of Object.keys(env)) if (key.startsWith('OPENRIG_') && key !== 'OPENRIG_HOME') delete env[key]
+  for (const key of Object.keys(env)) if ((key.startsWith('OPENRIG_') && key !== 'OPENRIG_HOME') || key.startsWith('RIGGED_')) delete env[key]
   env.OPENRIG_PORT = config.daemonPort
   env.OPENRIG_HOST = '127.0.0.1'
   env.OPENRIG_BIND_HOST = '127.0.0.1'
@@ -198,8 +198,16 @@ export function commandEnvironment(config, snapshot, base = process.env) {
   const env = environment({ ...config, nodePath: snapshot.tools.node || config.nodePath, tmuxPath: snapshot.tools.tmux || config.tmuxPath }, base)
   const assignments = ['HOME', 'OPENRIG_HOME', 'OPENRIG_PORT', 'OPENRIG_HOST', 'OPENRIG_BIND_HOST', 'OPENRIG_URL', 'OPENRIG_HOST_SELECTED', 'PATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR'].filter(k => env[k]).map(k => `${k}=${quote(env[k])}`)
   // Explicitly remove inherited identities/endpoints in the receiving Orca shell, too.
-  const cleared = [...new Set(['TMUX', 'TMUX_PANE', 'NODE_OPTIONS', 'NODE_REPL_EXTERNAL_MODULE', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR',
-    ...Object.keys(base).filter(k => /^OPENRIG_[A-Z0-9_]+$/.test(k))])]
+  const cleared = [...new Set([
+    'TMUX', 'TMUX_PANE', 'NODE_OPTIONS', 'NODE_REPL_EXTERNAL_MODULE',
+    ...(config.homePath ? ['CODEX_HOME', 'CLAUDE_CONFIG_DIR'] : []),
+    'OPENRIG_SESSION_NAME', 'OPENRIG_NODE_ID', 'OPENRIG_RIG_ID', 'OPENRIG_DB',
+    'OPENRIG_ALLOW_DB_CONFLICT', 'OPENRIG_DAEMON_DB_CONFLICT', 'OPENRIG_NO_KERNEL',
+    'OPENRIG_TUI_SOCKET', 'OPENRIG_DAEMON_URL',
+    'RIGGED_SESSION_NAME', 'RIGGED_NODE_ID', 'RIGGED_RIG_ID', 'RIGGED_DB',
+    'RIGGED_URL', 'RIGGED_HOST', 'RIGGED_PORT', 'RIGGED_HOME', 'RIGGED_HOST_SELECTED',
+    ...Object.keys(base).filter(k => /^(?:OPENRIG|RIGGED)_[A-Z0-9_]+$/.test(k))
+  ])]
   return `${cleared.map(k => `unset ${k};`).join(' ')} ${assignments.map(a => `export ${a};`).join(' ')}`
 }
 

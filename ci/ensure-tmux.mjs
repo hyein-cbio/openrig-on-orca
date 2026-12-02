@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +49,7 @@ export async function ensureTmux({ install = false, baseEnv = process.env, execu
     recoveredInstallFailure: !installed.ok, socketProbePassed: true }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   try {
     if (process.argv.slice(2).some(arg => arg !== '--install')) throw new Error('Only --install is supported')
     const report = await ensureTmux({ install: process.argv.includes('--install') })

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, open, readdir, rm } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
@@ -19,6 +20,7 @@ export function verifyIntelArtifact(actual) {
 }
 const ATTEMPTS = 2
 const ATTEMPT_TIMEOUT_MS = 300_000
+const MAX_DMG_BYTES = 512 * 1024 * 1024
 const transientNetwork = new Set(['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'])
 
 // An Intel runner may need more than three minutes to stream the ~289 MB DMG.
@@ -34,7 +36,11 @@ export async function downloadIntelArtifact(dmg, { fetcher = fetch, timeoutMs = 
       if (!response.body) throw new Error('The pinned download did not return a body')
       handle = await open(dmg, 'wx')
       const hash = createHash('sha256')
-      const tap = new Transform({ transform(chunk, encoding, done) { bytes += chunk.length; hash.update(chunk); done(null, chunk) } })
+      const tap = new Transform({ transform(chunk, encoding, done) {
+        bytes += chunk.length
+        if (bytes > MAX_DMG_BYTES) { done(new Error('Intel Orca DMG exceeds the download size limit')); return }
+        hash.update(chunk); done(null, chunk)
+      } })
       await pipeline(Readable.fromWeb(response.body), tap, handle.createWriteStream(), { signal: controller.signal })
       return { sha256: hash.digest('hex'), bytes, attempts: attempt }
     } catch (error) {
@@ -63,7 +69,7 @@ export async function installIntelOrca(destination, { execute = exec, fetcher = 
   const transfer = await stageIntelDmg(dmg, { cacheDirectory, sha256: ORCA_INTEL.sha256, onCache, download: () => downloadIntelArtifact(dmg, { fetcher, onRetry }) })
   verifyIntelArtifact(transfer.sha256)
   await mkdir(mount)
-  let mounted = false
+  let mounted = false, failure
   try {
     await execute('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], { timeout: 60000 })
     mounted = true
@@ -75,11 +81,18 @@ export async function installIntelOrca(destination, { execute = exec, fetcher = 
     const cli = path.join(app, 'Contents', 'Resources', 'bin', 'orca')
     if ((await execute(cli, ['--version'])).stdout.trim() !== ORCA_INTEL.version) throw new Error('Installed Orca version differs from the Intel pin')
     return { cli, version: ORCA_INTEL.version, sha256: ORCA_INTEL.sha256, arch: 'x64', teamId: ORCA_INTEL.teamId, transfer: { bytes: transfer.bytes, attempts: transfer.attempts, cache: transfer.cache } }
+  } catch (error) {
+    failure = error
+    throw error
   } finally {
-    if (mounted) await execute('/usr/bin/hdiutil', ['detach', mount], { timeout: 30000 })
+    try {
+      if (mounted) await execute('/usr/bin/hdiutil', ['detach', mount], { timeout: 30000 })
+    } catch (detachError) {
+      if (!failure) throw detachError
+    }
   }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   const destination = process.argv[2] ? path.resolve(process.argv[2]) : await mkdtemp(path.join(tmpdir(), 'openrig-intel-app-'))
   console.log(JSON.stringify(await installIntelOrca(destination), null, 2))
 }

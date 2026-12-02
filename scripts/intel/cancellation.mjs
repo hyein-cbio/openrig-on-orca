@@ -21,7 +21,7 @@ export function createHarnessCancellation({ processTarget = process, graceMs = 1
   function execFile(file, args = [], options = {}, callback) {
     throwIfCancelled()
     const command = { cleanup: cleaning }
-    let resolveClosed, stopTimer, timeoutTimer, failure, stdoutBytes = 0, stderrBytes = 0
+    let resolveClosed, timeoutTimer, failure, stdoutBytes = 0, stderrBytes = 0
     const stdout = [], stderr = [], maxBuffer = options.maxBuffer ?? 1024 * 1024
     command.closed = new Promise(resolve => { resolveClosed = resolve })
     const send = value => {
@@ -36,7 +36,7 @@ export function createHarnessCancellation({ processTarget = process, graceMs = 1
       // Wait for escalation as well as child close: a command may have its own children.
       command.stopped = new Promise(resolve => {
         send('SIGTERM')
-        stopTimer = setTimeout(() => { send('SIGKILL'); resolve() }, graceMs)
+        setTimeout(() => { send('SIGKILL'); resolve() }, graceMs)
       })
     }
     const commandSignal = cleaning ? options.signal : options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
@@ -58,7 +58,6 @@ export function createHarnessCancellation({ processTarget = process, graceMs = 1
     command.child.once('close', async (code, exitSignal) => {
       clearTimeout(timeoutTimer)
       if (command.stopped) await command.stopped
-      clearTimeout(stopTimer)
       if (!failure && code !== 0) failure = Object.assign(new Error('Intel harness command failed'), { code, signal: exitSignal, killed: Boolean(exitSignal) })
       const output = chunks => options.encoding === null ? Buffer.concat(chunks) : Buffer.concat(chunks).toString(options.encoding || 'utf8')
       active.delete(command)

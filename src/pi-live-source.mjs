@@ -18,7 +18,7 @@ export async function readNativePiIdentity(plan, options={}) {
   if (options.identity) return options.identity(plan)
   const execute = options.execute || run
   const selectedEnv = environment(plan.config, options.base), env = { PATH: selectedEnv.PATH, HOME: selectedEnv.HOME, LANG: selectedEnv.LANG || 'en_US.UTF-8' }
-  const result = await execute(plan.node, [fileURLToPath(new URL('./pi-session-native.mjs', import.meta.url)), plan.packageFile, plan.home, JSON.stringify(plan.target), String(plan.config.daemonPort), ...(options.live === true ? ['live'] : [])], { env, timeout: 12000, maxBuffer: 65536, signal: options.signal })
+  const result = await execute(plan.node, [await realpath(fileURLToPath(new URL('./pi-session-native.mjs', import.meta.url))), plan.packageFile, plan.home, JSON.stringify(plan.target), String(plan.config.daemonPort), ...(options.live === true ? ['live'] : [])], { env, timeout: 12000, maxBuffer: 65536, signal: options.signal })
   if (!result.ok) {
     let detail = 'Exact Native Pi history is unavailable. No other conversation was selected.'
     try { const parsed = JSON.parse(result.stdout); if (typeof parsed.error === 'string' && parsed.error.length < 400) detail = parsed.error } catch { /* No raw process output crosses the panel bridge. */ }

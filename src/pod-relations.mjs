@@ -30,11 +30,13 @@ export async function readPodRelations(config, snapshot, input, options = {}) {
       if (!Array.isArray(outgoing) || !Array.isArray(incoming) || outgoing.length + incoming.length > 2048) throw new Error('Incomplete or oversized native relationship metadata')
       const local = new Map(), localOutside = new Set()
       for (const [entries, direction] of [[outgoing, 'outgoing'], [incoming, 'incoming']]) for (const edge of entries) {
-        const from = direction === 'outgoing' ? seat.logicalId : edge?.from?.logicalId
-        const to = direction === 'outgoing' ? edge?.to?.logicalId : seat.logicalId
+        const peer = direction === 'outgoing' ? edge?.to : edge?.from
+        const from = direction === 'outgoing' ? seat.logicalId : peer?.logicalId
+        const to = direction === 'outgoing' ? peer?.logicalId : seat.logicalId
         if (!validId(from) || !validId(to) || !validId(edge?.kind) || edge.kind.length > 80) throw new Error('Invalid native relationship')
+        const foreign = (peer?.rigId !== undefined && peer.rigId !== pod.rigId) || (peer?.podId !== undefined && peer.podId !== pod.podId)
         const key = JSON.stringify([from, to, edge.kind])
-        if (!known.has(from) || !known.has(to)) { localOutside.add(key); continue }
+        if (foreign || !known.has(from) || !known.has(to)) { localOutside.add(foreign ? JSON.stringify([peer?.rigId ?? null, peer?.podId ?? null, from, to, edge.kind]) : key); continue }
         local.set(key, { fromKey: known.get(from).key, toKey: known.get(to).key, kind: edge.kind })
       }
       if (data.rosterState === 'building') partial = true

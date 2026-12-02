@@ -29,6 +29,7 @@ test('readNativeJson enforces loopback HTTP, allowed routes, budget bounds and s
 
   for (const endpoint of [
     'http://localhost:43811',
+    'http://127.0.0.1',
     'http://127.0.0.2:43811',
     'http://example.com:43811',
     'https://127.0.0.1:43811',
@@ -47,6 +48,17 @@ test('readNativeJson enforces loopback HTTP, allowed routes, budget bounds and s
   }
 
   assert.throws(() => readNativeJson('http://127.0.0.1:43811', '/api/whoami', { compact: '0' }), /compact/)
+
+  for (const badOutbox of [
+    {},
+    { senderSession: '', limit: 20 },
+    { senderSession: 's'.repeat(201), limit: 20 },
+    { senderSession: 'leader@rig', limit: 0 },
+    { senderSession: 'leader@rig', limit: 21 },
+    { senderSession: 'leader@rig', limit: 20, extra: '1' }
+  ]) {
+    assert.throws(() => readNativeJson('http://127.0.0.1:43811', '/api/queue/outbox/list', badOutbox), { code: 'invalid_read' })
+  }
 
   for (const badQueue of [
     { ...validQueue, sourceSession: '.bad@external' },
@@ -92,6 +104,7 @@ test('readNativeJson refuses redirects, non-200 replies, invalid JSON, oversized
   })
 
   assert.deepEqual(await readNativeJson(endpoint, '/api/whoami', { compact: '1' }), { ok: true, compact: '1' })
+  assert.deepEqual(await readNativeJson(endpoint, '/healthz', undefined), { ok: true, compact: null })
 
   await assert.rejects(readNativeJson(endpoint, '/api/whoami', { compact: '1', mode: 'redirect' }), /Native read unavailable/)
   assert.equal(redirectedHits, 0, 'Redirects must never be followed')

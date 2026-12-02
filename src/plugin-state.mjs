@@ -22,7 +22,12 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     seats: null, inventory: null, relations: null, inventorySource: 'tui', daemonTarget: null, tuiPort: '', checkedTuiPort: '', tuiPortEditable: false, daemonCheckError: '', diagramSource: 'inventory', podKey: '', podError: '', examples: [], input: { ...EMPTY_INPUT }, plan: null, startupRisk: false, receipt: null,
     reportSeatKey: '', reportSeatPinned: false, requestSourceText: DEFAULT_REQUEST_SOURCES.join(', '), userReports: null, userReportError: '',
     observation: emptyObservation(), autoRefresh: null, task: null, busy: false, busyKind: null, error: '', notice: '', warning: '', step: 0 }
-  const reportCache = new Map(); let reportReads = 0, refreshLoop = null, disposed = false
+  const reportCache = new Map(), sessionAbort = new AbortController(); let reportReads = 0, refreshLoop = null, disposed = false
+  const call = (name, input, opts) => {
+    if (disposed) return Promise.reject(new Error('Session disposed'))
+    const signal = opts?.signal ? AbortSignal.any([sessionAbort.signal, opts.signal]) : sessionAbort.signal
+    return request(name, input, { ...opts, signal })
+  }
   const emit = () => { if (!disposed) { refreshLoop?.sync(); changed(state) } }
   const inventoryKey = value => value && JSON.stringify({ ...value, observedAt: 0 })
   const relationsKey = value => value && JSON.stringify({ ...value, observedAt: 0, memberKeys: [...value.memberKeys].sort(), edges: [...value.edges].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) })
@@ -95,7 +100,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     const source = state.inventorySource, port = state.tuiPort
     state.daemonCheckError = ''
     try {
-      const target = await request('instance.inspect', { source, ...(source === 'tui' && port ? { tuiPort: port } : {}) })
+      const target = await call('instance.inspect', { source, ...(source === 'tui' && port ? { tuiPort: port } : {}) })
       if (disposed) return
       if (target?.source !== source || !/^[a-f0-9]{64}$/.test(target.key) || !['startable', 'port-required', 'blocked'].includes(target.status)) throw new Error('Unexpected instance metadata')
       state.daemonTarget = target; state.checkedTuiPort = port; state.tuiPortEditable = source === 'tui' && target.portRequired === true
@@ -115,7 +120,8 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     await inspectSelectedInstance()
     if (disposed) return
     try {
-      const inventory = await request('pods.list', { source: state.inventorySource }, { timeoutMs: 120000 })
+      const inventory = await call('pods.list', { source: state.inventorySource }, { timeoutMs: 120000 })
+      if (disposed) return
       if (!validInventory(inventory)) throw new Error('Native pod observation is incomplete; no target was guessed.')
       const sameInstance = !previous || previous.connection.key === inventory.connection.key
       storeInventory(inventory)
@@ -126,20 +132,21 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       if (!podSeats().some(s => s.key === state.input.taskSeat)) state.input.taskSeat = ''
       if (state.podKey) await loadRelations()
     } catch (error) {
+      if (disposed) return
       state.podError = error instanceof Error ? error.message : String(error)
       state.observation.seatsError = 'Seat lookup failed; the retained snapshot is stale, not current state.'; refreshLoop?.failure()
     }
   }
   async function loadRelations() {
     const pod = selectedPod(), inventory = state.inventory
-    if (!pod || !inventory) { state.relations = null; return }
+    if (disposed || !pod || !inventory) { if (!disposed) state.relations = null; return }
     const { key: instanceKey, source } = inventory.connection, podKey = pod.key, memberKeys = podSeats().map(s => s.key)
-    const same = () => state.inventory?.connection.key === instanceKey && state.podKey === podKey
+    const same = () => !disposed && state.inventory?.connection.key === instanceKey && state.podKey === podKey
     syncReportingSeat()
     if (!state.relations) state.relations = { instanceKey, podKey, memberKeys, observedAt: 0, status: 'loading', edges: [], notes: ['Reading native compact relationship metadata…'] }
     emit()
     try {
-      const result = await request('pods.edges', { source: source || state.inventorySource, instanceKey, podKey }, { timeoutMs: 120000 })
+      const result = await call('pods.edges', { source: source || state.inventorySource, instanceKey, podKey }, { timeoutMs: 120000 })
       if (!same()) return
       if (!validRelations(result, instanceKey, podKey)) throw new Error('Invalid relationship observation')
       storeRelations(result, memberKeys); syncReportingSeat(); if (state.observation.relationsError) refreshLoop?.failure(); else recordFullSuccess()
@@ -231,13 +238,13 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         const sources = requestSources(state.requestSourceText), instanceKey = state.inventory.connection.key, podKey = state.podKey, seatKey = seat.key
         state.userReportError = ''
         try {
-          const result = await request('user.reports', { source: state.inventory.connection.source || state.inventorySource, instanceKey, podKey, seatKey, sources }, { timeoutMs: 120000 })
+          const result = await call('user.reports', { source: state.inventory.connection.source || state.inventorySource, instanceKey, podKey, seatKey, sources }, { timeoutMs: 120000 })
           if (disposed) return
           if (state.inventory?.connection.key !== instanceKey || state.podKey !== podKey || state.reportSeatKey !== seatKey || result?.instanceKey !== instanceKey || result.podKey !== podKey || result.seatKey !== seatKey || result.rigId !== seat.rigId || JSON.stringify(result.sources) !== JSON.stringify(sources) || !['ready', 'partial', 'unverified'].includes(result.status) || !Array.isArray(result.reports) || result.reports.length > 10 || !Array.isArray(result.notes)) throw new Error('The report context changed or returned incomplete data.')
           if (result.reports.some(r => typeof r.body !== 'string' || new TextEncoder().encode(r.body).length > 16384 || typeof r.preview !== 'string' || new TextEncoder().encode(r.preview).length > 500 || !sources.includes(r.source))) throw new Error('A report exceeded its bounded source/body projection.')
           if (result.status === 'unverified' && state.userReports?.reports.length) state.userReportError = 'Native report reads are unverified. The last successful report snapshot is retained; its original read time still applies.'
           else state.userReports = result
-        } catch { state.userReportError = 'User report read failed or changed context. Any retained cards are an older report snapshot; no report was generated.' }
+        } catch { if (!disposed) state.userReportError = 'User report read failed or changed context. Any retained cards are an older report snapshot; no report was generated.' }
       }, 'read')
     },
     setAutoRefresh(value) { refreshLoop.setEnabled(value) },
@@ -248,7 +255,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         relationsStale: !o.relationsAt || Boolean(o.relationsError) || state.relations?.status !== 'complete' || now() - o.relationsAt >= REFRESH_MS }
     },
     tickObservationClock() { emit() },
-    dispose() { disposed = true; refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; invalidate() },
+    dispose() { disposed = true; sessionAbort.abort(); refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; state.receipt = null; invalidate() },
     setDiagramSource(source) {
       if (!['inventory', 'yaml'].includes(source) || state.diagramSource === source) return
       state.diagramSource = source; invalidate(); emit()
@@ -257,19 +264,19 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       if (state.busy || (key && !state.inventory?.pods.some(pod => pod.key === key))) return false
       state.reportSeatKey = ''; state.reportSeatPinned = false; state.userReports = null; state.userReportError = ''; reportCache.clear(); state.podKey = key; state.relations = null; state.observation = { ...state.observation, relationsAt: 0, relationsError: '', lastSuccessAt: 0, missing: false }; state.diagramSource = 'inventory'; state.input.instructionSeat = ''; state.input.taskSeat = ''; invalidate(); emit(); return true
     },
-    async readReport(seatKey) {
+    async readReport(seatKey, signal) {
       const inventory = state.inventory, pod = selectedPod(), seat = podSeats().find(s => s.key === seatKey)
-      const base = { instanceKey: inventory?.connection.key || '', podKey: pod?.key || '', seatKey, observedAt: Date.now() }
+      const base = { instanceKey: inventory?.connection.key || '', podKey: pod?.key || '', seatKey, observedAt: now() }
       const unknown = detail => ({ ...base, status: 'unverified', detail })
       if (disposed || !state.host || !inventory || !pod || !seat || dirty() || state.observation.seatsError || state.diagramSource !== 'inventory') return unknown('Preview unavailable for this saved native pod. No YAML or terminal output was used.')
       const cached = reportCache.get(seatKey)
-      if (cached && Date.now() < cached.expires) return cached.promise
+      if (cached && now() < cached.expires) return cached.promise
       if (reportReads >= 2) return unknown('Other report previews are loading. Hover or focus this seat again shortly.')
       const promise = (async () => {
         reportReads++
         try {
-          const result = await request('seat.report', { source: inventory.connection.source || state.inventorySource, instanceKey: base.instanceKey, podKey: base.podKey, seatKey }, { timeoutMs: 45000 })
-          if (disposed || state.inventory?.connection.key !== base.instanceKey || state.podKey !== pod.key || !podSeats().some(s => s.key === seat.key && s.session === seat.session && s.runtime === seat.runtime) || dirty() || state.diagramSource !== 'inventory') return unknown('Pod context changed; hover again after refreshing.')
+          const result = await call('seat.report', { source: inventory.connection.source || state.inventorySource, instanceKey: base.instanceKey, podKey: base.podKey, seatKey }, { timeoutMs: 45000, ...(signal ? { signal } : {}) })
+          if (disposed || signal?.aborted || state.inventory?.connection.key !== base.instanceKey || state.podKey !== pod.key || !podSeats().some(s => s.key === seat.key && s.session === seat.session && s.runtime === seat.runtime) || dirty() || state.diagramSource !== 'inventory') return unknown('Pod context changed; hover again after refreshing.')
           if (result?.instanceKey !== base.instanceKey || result.podKey !== base.podKey || result.seatKey !== seatKey || !['recorded', 'none', 'unverified'].includes(result.status)) throw new Error('Invalid report preview')
           const metadata = { ...base, observedAt: result.observedAt, status: result.status, detail: String(result.detail || '').slice(0, 700) }
           if (result.status !== 'recorded') return metadata
@@ -283,7 +290,8 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       const entry = { promise, expires: Infinity }; reportCache.set(seatKey, entry)
       promise.then(result => {
         if (reportCache.get(seatKey) !== entry) return
-        const ttl = result.status === 'recorded' ? 30000 : 5000; entry.expires = Date.now() + ttl
+        if (disposed || signal?.aborted) { reportCache.delete(seatKey); return }
+        const ttl = result.status === 'recorded' ? 30000 : 5000; entry.expires = now() + ttl
         const timer = setTimeout(() => { if (reportCache.get(seatKey) === entry) reportCache.delete(seatKey) }, ttl)
         timer.unref?.() // Node tests need not stay alive; browsers return a numeric timer handle.
       })
@@ -310,8 +318,11 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         if (dirty() || !state.inventory) throw new Error('Save configuration and refresh the observed instance first.')
         const key = state.podKey, connection = state.inventory.connection
-        apply(await request('pods.connect', { source: connection.source, expectedKey: connection.key }))
+        const next = await call('pods.connect', { source: connection.source, expectedKey: connection.key })
+        if (disposed) return
+        apply(next)
         await loadPods(key)
+        if (disposed) return
         state.notice = 'Plugin routing now uses the explicitly observed instance. No native settings, daemon, kernel or agent was started or changed.'
       })
     },
@@ -333,18 +344,30 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         if (dirty()) throw new Error('Save configuration before rechecking the environment.')
         const keepKey = state.podKey
-        apply(await request('environment.scan'))
-        try { state.examples = (await request('examples.list')).examples }
-        catch { state.warning = 'Environment checked, but example records could not be read. No action was retried.' }
+        const next = await call('environment.scan')
+        if (disposed) return
+        apply(next)
+        try {
+          const examples = (await call('examples.list')).examples
+          if (disposed) return
+          state.examples = examples
+        }
+        catch { if (disposed) return; state.warning = 'Environment checked, but example records could not be read. No action was retried.' }
         await loadPods(keepKey)
       }, 'read')
     },
     async save() {
       await work(async () => {
         if (!state.draft) throw new Error('Check the environment first.')
-        apply(await request('config.save', { ...state.draft }))
+        const next = await call('config.save', { ...state.draft })
+        if (disposed) return
+        apply(next)
         state.notice = 'Configuration saved. No installation, login or agent launch was requested.'
-        try { state.examples = (await request('examples.list')).examples } catch { state.warning = 'Example records could not be refreshed.' }
+        try {
+          const examples = (await call('examples.list')).examples
+          if (disposed) return
+          state.examples = examples
+        } catch { if (disposed) return; state.warning = 'Example records could not be refreshed.' }
         await loadPods()
       })
     },
@@ -353,7 +376,9 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         if (dirty()) throw new Error('Save configuration before reading seats from another instance.')
         invalidate(); state.seats = null; state.input.instructionSeat = ''; state.input.taskSeat = ''
-        state.seats = (await request('seats.list')).seats
+        const next = (await call('seats.list')).seats
+        if (disposed) return
+        state.seats = next
       }, 'read')
     },
     async prepare(action, extra = {}) {
@@ -368,19 +393,22 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           if (state.inventorySource === 'tui' && state.tuiPort) input.tuiPort = state.tuiPort
         }
         if (action === 'create-task') Object.assign(input, { seatKey: state.input.taskSeat, summary: state.input.summary, body: state.input.body })
-        state.plan = await request('setup.prepare', input, { timeoutMs: 120000 })
+        const prepared = await call('setup.prepare', input, { timeoutMs: 120000 })
+        if (disposed) return
+        state.plan = prepared
       })
     },
     async confirm() {
       const plan = state.plan
       if (!plan || state.busy) return
-      if (dirty() || plan.workspaceId !== state.workspaceId || plan.expires <= Date.now()) { invalidate(); state.error = 'The review expired or its destination/configuration changed. Prepare a new review.'; emit(); return }
+      if (dirty() || plan.workspaceId !== state.workspaceId || plan.expires <= now()) { invalidate(); state.error = 'The review expired or its destination/configuration changed. Prepare a new review.'; emit(); return }
       if (plan.seatLaunch && !state.startupRisk) { state.error = 'Acknowledge unverified native startup settings before confirming.'; emit(); return }
       await work(async () => {
         state.plan = null // Consume the visible review before the potentially ambiguous operation. Never auto-retry.
         if (plan.action === 'start-daemon') { state.daemonTarget = null; state.checkedTuiPort = null; state.daemonCheckError = 'Check the selected instance after inspecting the result terminal. Do not repeat an unverified start.' }
         if (plan.queueTask) state.task = { id: plan.queueTask.id, destination: plan.queueTask.destination, registration: 'unverified', state: 'unknown', detail: 'Create requested. Reconcile this ID before retrying; an ID is not proof of persistence.' }
-        const result = await request('setup.execute', { planId: plan.id, workspaceId: state.workspaceId, ...(plan.seatLaunch ? { acceptStartupRisk: state.startupRisk } : {}) })
+        const result = await call('setup.execute', { planId: plan.id, workspaceId: state.workspaceId, ...(plan.seatLaunch ? { acceptStartupRisk: state.startupRisk } : {}) })
+        if (disposed) return
         state.startupRisk = false
         if (result?.noOp === true) { state.notice = result.detail; return }
         if (typeof result?.terminalId !== 'string') throw new Error('No terminal receipt was returned. The outcome is unknown; inspect before retrying.')
@@ -390,8 +418,12 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         if (plan.action === 'create-task') { state.input.taskSeat = ''; state.input.summary = ''; state.input.body = '' }
         state.notice = 'A result terminal was created. Its creation is not proof of command success, startup or completion.'
         if (plan.example) {
-          try { state.examples = (await request('examples.list')).examples }
-          catch { state.warning = 'The result terminal was already created, but refreshing example records failed. Inspect it; do not repeat the action.' }
+          try {
+            const examples = (await call('examples.list')).examples
+            if (disposed) return
+            state.examples = examples
+          }
+          catch { if (disposed) return; state.warning = 'The result terminal was already created, but refreshing example records failed. Inspect it; do not repeat the action.' }
         }
       })
     },
@@ -400,7 +432,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       if (!receipt) return
       await work(async () => {
         let result
-        try { result = await request('terminal.reveal', { terminalId: receipt.terminalId }) }
+        try { result = await call('terminal.reveal', { terminalId: receipt.terminalId }) }
         catch { /* A closed tab or unavailable worker may reject instead of returning an unverified receipt. */ }
         if (disposed || state.receipt !== receipt) return
         if (result?.terminalId === receipt.terminalId && result.visibility === 'shown') {
@@ -415,7 +447,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         if (dirty()) throw new Error('Save configuration before checking registration.')
         if (state.task) {
-          const previous = state.task, next = await request('task.check', { id: previous.id }, { timeoutMs: 120000 })
+          const previous = state.task, next = await call('task.check', { id: previous.id }, { timeoutMs: 120000 })
           // A closed panel must neither retain replies nor accept a late readback.
           if (disposed || state.task !== previous) return
           if (next?.id !== previous.id || next.destination !== previous.destination || !['verified', 'unverified'].includes(next.registration)) throw new Error('The request readback changed identity.')

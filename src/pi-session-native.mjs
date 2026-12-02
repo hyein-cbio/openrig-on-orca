@@ -2,7 +2,7 @@
 // SQLite binding never loads into Orca/Electron's incompatible native ABI.
 import { createRequire } from 'node:module'
 import { realpath, open, lstat } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,7 +33,7 @@ export function queryPiIdentity(db, home, target, live = false) {
     n.pod_id AS podId, n.runtime, s.id AS occupantId, s.session_name AS session,
     s.resume_type AS resumeType, s.resume_token AS file, b.tmux_session AS binding
     FROM nodes n JOIN rigs r ON r.id=n.rig_id
-    LEFT JOIN sessions s ON s.node_id=n.id AND s.id=(SELECT MAX(s2.id) FROM sessions s2 WHERE s2.node_id=n.id)
+    LEFT JOIN sessions s ON s.node_id=n.id AND s.rowid=(SELECT MAX(s2.rowid) FROM sessions s2 WHERE s2.node_id=n.id)
     LEFT JOIN bindings b ON b.node_id=n.id
     WHERE n.rig_id=? AND n.logical_id=? AND r.archived_at IS NULL`).all(target.rigId, target.logicalId)
   if (rows.length !== 1) invalid('Native seat identity is missing or ambiguous')
@@ -108,7 +108,11 @@ export async function readPiIdentity(packageFile, home, target, port, live = fal
   } finally { db.close() }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isEntry = () => {
+  if (!process.argv[1]) return false
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
+if (isEntry()) {
   try {
     const [packageFile, home, encoded, port, mode] = process.argv.slice(2)
     console.log(JSON.stringify(await readPiIdentity(packageFile, home, JSON.parse(encoded), port, mode === 'live')))

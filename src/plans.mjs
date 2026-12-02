@@ -184,7 +184,7 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
       const { database, databaseExists, databaseKey, cliIdentity, nodeIdentity } = input.daemon
       if (!cliIdentity || !nodeIdentity || (databaseExists ? !/^[a-f0-9]{64}$/.test(databaseKey || '') : databaseExists !== false || databaseKey !== null)) throw fail('daemon_target_required', 'Check the exact reviewed database and executables before preparing a daemon start.')
       title = 'Start selected OpenRig daemon (no agents)'
-      const guard = shellCommand(nodeIdentity.file, [fileURLToPath(new URL('./daemon-start.mjs', import.meta.url)), 'check-reviewed-start', database, databaseKey ?? 'absent', JSON.stringify({ node: nodeIdentity, cli: cliIdentity })])
+      const guard = shellCommand(nodeIdentity.file, [await realpath(fileURLToPath(new URL('./daemon-start.mjs', import.meta.url))), 'check-reviewed-start', database, databaseKey ?? 'absent', JSON.stringify({ node: nodeIdentity, cli: cliIdentity })])
       const reviewedRig = await rigInvocation(cliIdentity.file, nodeIdentity.file)
       const native = shellCommand(reviewedRig.file, [...reviewedRig.args, 'daemon', 'start', '--no-kernel', '--host', '127.0.0.1', '--port', config.daemonPort, '--db', database])
       command = `${guard} && (unset OPENRIG_ALLOW_DB_CONFLICT; OPENRIG_DAEMON_DB_CONFLICT=stop OPENRIG_DB=${quote(database)} ${native})`
@@ -197,7 +197,8 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
       writes.push(consoleRuntime)
       // Reserve exclusively only after confirmation. A short per-view socket avoids macOS
       // sun_path failures without moving the selected native home, database or tmux server.
-      command = `/bin/mkdir -m 700 ${quote(consoleRuntime)} && (trap ${quote(`/bin/rm -rf -- ${quote(consoleRuntime)}`)} EXIT; export OPENRIG_NO_KERNEL=1; export OPENRIG_TUI_SOCKET=${quote(path.join(consoleRuntime, 'control.sock'))}; ${rigCmd(['tui'])})`
+      const cleanup = `/bin/rm -rf -- ${quote(consoleRuntime)}`
+      command = `/bin/mkdir -m 700 ${quote(consoleRuntime)} && { trap ${quote(cleanup)} EXIT; trap ${quote(`${cleanup}; trap - HUP; kill -HUP $$`)} HUP; trap ${quote(`${cleanup}; trap - INT; kill -INT $$`)} INT; trap ${quote(`${cleanup}; trap - TERM; kill -TERM $$`)} TERM; export OPENRIG_NO_KERNEL=1; export OPENRIG_TUI_SOCKET=${quote(path.join(consoleRuntime, 'control.sock'))}; ${rigCmd(['tui'])}; }`
       warnings.push(`Opens the selected CLI's standalone rig tui against ${instanceDirectory(config)} at http://127.0.0.1:${config.daemonPort}, not a kernel-owned --shared terminal. No daemon, kernel or agent is started by this action.`, 'Native TUI actions can modify teams or start models only when you separately choose them there. Closing this TUI tab closes the view, not the daemon or team.')
     } else {
       if (!snapshot.ready || config.provider === 'none') throw fail('agent_setup_required', 'Select and authenticate your provider before launching a team')

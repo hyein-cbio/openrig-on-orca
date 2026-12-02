@@ -6,7 +6,7 @@ import path from 'node:path'
 import { absolute, configFrom, environment, commandEnvironment, discover, nodeSupported, quote, run, seatsFrom, rigInvocation, listSeats } from '../src/runtime.mjs'
 
 test('configuration rejects unknown fields, relative paths, shell lines and provider typos', () => {
-  for (const value of [{ provider: 'magic' }, { daemonPort: '0' }, { daemonPort: '65535' }, { daemonPort: '43811;id' }, { nodePath: 'node' }, { root: '/' }, { tmuxPath: '/bin/tmux\nwhoami' }, { constructor: 'oops' }, { extraPath: '/bin:relative' }]) {
+  for (const value of [{ provider: 'magic' }, { daemonPort: '0' }, { daemonPort: '08080' }, { daemonPort: '043811' }, { daemonPort: '65535' }, { daemonPort: '43811;id' }, { nodePath: 'node' }, { root: '/' }, { tmuxPath: '/bin/tmux\nwhoami' }, { constructor: 'oops' }, { extraPath: '/bin:relative' }]) {
     assert.throws(() => configFrom(value), { code: 'invalid_config' })
   }
   assert.equal(absolute('~/tool', 'tool', '/test-home'), '/test-home/tool')
@@ -24,10 +24,12 @@ test('the Node version floor is 22 with no upper or even-major restriction', () 
 
 test('instance environment removes parent identities but preserves ordinary credentials without reading them', () => {
   const config = configFrom({ root: '/private/plugin', nodePath: '/node/bin/node', tmuxPath: '/tmux/bin/tmux' })
-  const env = environment(config, { HOME: '/person', PATH: '/usr/bin', OPENRIG_NODE_ID: 'seat', OPENRIG_DAEMON_URL: 'wrong', TMUX: 'other', CODEX_HOME: '/existing', API_KEY: 'not-read', NODE_OPTIONS: 'unsafe' })
+  const env = environment(config, { HOME: '/person', PATH: '/usr/bin', OPENRIG_NODE_ID: 'seat', OPENRIG_DAEMON_URL: 'wrong', RIGGED_DB: '/wrong.sqlite', RIGGED_URL: 'http://127.0.0.1:9999', TMUX: 'other', CODEX_HOME: '/existing', API_KEY: 'not-read', NODE_OPTIONS: 'unsafe' })
   assert.equal(env.OPENRIG_HOME, '/private/plugin/instance')
   assert.equal(env.OPENRIG_NODE_ID, undefined)
   assert.equal(env.OPENRIG_DAEMON_URL, undefined)
+  assert.equal(env.RIGGED_DB, undefined)
+  assert.equal(env.RIGGED_URL, undefined)
   assert.equal(env.TMUX, undefined)
   assert.equal(env.NODE_OPTIONS, undefined)
   assert.equal(env.CODEX_HOME, '/existing')
@@ -52,6 +54,15 @@ test('terminal environment clears stale account paths when sandbox HOME is chose
   const prefix = commandEnvironment(config, { tools: {} }, base)
   const result = await run('/bin/sh', ['-c', prefix + " printf '%s|%s|%s|%s' \"$HOME\" \"$CODEX_HOME\" \"$CLAUDE_CONFIG_DIR\" \"$OPENRIG_NODE_ID\""], { env: base })
   assert.equal(result.stdout, '/sandbox/home|||')
+
+  // Terminal-inherited OpenRig/legacy Rigged identities and DB overrides are cleared even when absent from worker baseEnv,
+  // while terminal-profile CODEX_HOME is preserved when no sandbox HOME override is configured.
+  const regular = configFrom({ root: '/regular/data' })
+  const regularPrefix = commandEnvironment(regular, { tools: {} }, { HOME: '/person', PATH: '/usr/bin:/bin' })
+  const inherited = await run('/bin/sh', ['-c', regularPrefix + " printf '%s|%s|%s|%s' \"$OPENRIG_SESSION_NAME\" \"$RIGGED_DB\" \"$OPENRIG_DB\" \"$CODEX_HOME\""], {
+    env: { HOME: '/person', PATH: '/usr/bin:/bin', OPENRIG_SESSION_NAME: 'parent@rig', RIGGED_DB: '/wrong.sqlite', OPENRIG_DB: '/wrong2.sqlite', CODEX_HOME: '/profile/codex' }
+  })
+  assert.equal(inherited.stdout, '|||/profile/codex')
 })
 
 test('discovery is read-only and does not require an agent, gh, docker or workspace apps', async () => {

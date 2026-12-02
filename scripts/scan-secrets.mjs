@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -32,8 +33,12 @@ export function inspectText(text, file) {
   return findings // Never return the matched credential or source line.
 }
 export async function gitCandidates(root) {
-  const { stdout } = await exec('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
-  return [...new Set(stdout.split('\0').filter(Boolean))]
+  const [{ stdout }, { stdout: removed }] = await Promise.all([
+    exec('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }),
+    exec('git', ['ls-files', '--deleted', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+  ])
+  const deleted = new Set(removed.split('\0').filter(Boolean))
+  return [...new Set(stdout.split('\0').filter(file => file && !deleted.has(file)))]
 }
 export async function scanGit(root) {
   const files = await gitCandidates(root)
@@ -50,7 +55,11 @@ export async function scanGit(root) {
   }
   return { files: files.length, findings }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isEntry = () => {
+  if (!process.argv[1]) return false
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
+if (isEntry()) {
   try {
     const result = await scanGit(process.cwd())
     console.log(JSON.stringify(result, null, 2))

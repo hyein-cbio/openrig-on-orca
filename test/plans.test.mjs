@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm, mkdir, stat, readFile, realpath } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
@@ -26,6 +26,20 @@ test('TUI sockets are short and private, created only by confirmation execution,
     assert.equal(failure.code, 7); const result = JSON.parse(failure.stdout); assert.equal(result.arg, 'tui'); assert.equal(result.noKernel, '1'); assert.equal(result.socket, path.join(runtime, 'control.sock')); await assert.rejects(stat(runtime), { code: 'ENOENT' })
     await mkdir(runtime, { mode: 0o700 }); owned = true; await writeFile(path.join(runtime, 'sentinel'), 'Do not overwrite')
     await assert.rejects(promisify(execFile)('/bin/sh', ['-c', plan.command])); assert.equal(await readFile(path.join(runtime, 'sentinel'), 'utf8'), 'Do not overwrite')
+    await rm(runtime, { recursive: true, force: true }); owned = false
+    const rigSleep = path.join(root, 'rig-sleep.js')
+    await writeFile(rigSleep, 'setInterval(() => {}, 1000)\n')
+    const sigPlan = await buildPlan('console', configFrom({ root }), { ...snapshot, tools: { ...snapshot.tools, rig: rigSleep } }, workspace)
+    runtime = sigPlan.consoleRuntime
+    const child = spawn('/bin/sh', ['-c', sigPlan.command], { detached: true, stdio: 'ignore' })
+    for (let i = 0; i < 40; i++) {
+      try { if ((await stat(runtime)).isDirectory()) break } catch {}
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.equal((await stat(runtime)).isDirectory(), true)
+    process.kill(-child.pid, 'SIGTERM')
+    await new Promise(resolve => child.once('exit', resolve))
+    await assert.rejects(stat(runtime), { code: 'ENOENT' })
   } finally { if (owned) await rm(runtime, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }) }
 })
 test('OpenRig install is pinned, private, reviewed and does not run rig setup', async () => {

@@ -63,11 +63,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     await storeConfig(config)
     return state()
   })
+  const abortable = (signal?: AbortSignal): typeof run => (file, args, options) => {
+    if (signal?.aborted) throw fail('cancelled', 'Observation cancelled before another read')
+    return run(file, args, { ...options, ...(signal ? { signal } : {}) })
+  }
   async function observationTools(config: Config, signal: AbortSignal) {
-    const execute: typeof run = (file, args, options) => {
-      if (signal.aborted) throw fail('cancelled', 'Observation cancelled before another read')
-      return run(file, args, { ...options, signal })
-    }
+    const execute = abortable(signal)
     const snapshot = await discover({ ...config, provider: 'none' }, { execute })
     if (signal.aborted) throw fail('cancelled', 'Observation cancelled')
     return { snapshot, execute }
@@ -115,8 +116,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return readUserReports(config, snapshot, input, { signal, execute })
   })
   orca.panels.handle('seat.report', async (input, { signal }) => {
-    const config = await getConfig()
-    return readSeatReport(config, await discover({ ...config, provider: 'none' }), input, { signal })
+    const config = await getConfig(), { snapshot, execute } = await observationTools(config, signal)
+    return readSeatReport(config, snapshot, input, { signal, execute })
   })
   orca.panels.handle('pods.connect', async input => {
     if (typeof input.expectedKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.expectedKey)) throw fail('invalid_instance', 'Refresh the observed instance before connecting')
@@ -128,7 +129,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const config = await getConfig()
     const target = await workspace(input.workspaceId)
     if (input.podKey !== undefined) await assertPodInstance(config, input.instanceKey)
-    const snapshot = await discover(config, { checkProviders: !['start-daemon', 'console'].includes(input.action) })
+    const snapshot = await discover(config, { checkProviders: ['launch-team', 'launch-example'].includes(input.action) })
     if (input.action === 'start-daemon' && (input.daemonSource === undefined ? Boolean(config.instanceHome) : !/^[a-f0-9]{64}$/.test(input.daemonKey || ''))) throw fail('daemon_target_required', 'Select and check the exact OpenRig instance in Preparation first.')
     const daemon = input.action === 'start-daemon' ? await resolveDaemonStart(config, snapshot, input.daemonSource ?? 'configured', input.tuiPort, input.daemonKey) : null
     const consoleTarget = input.action === 'console' ? await resolveTuiConsole(config, snapshot, input.consoleSource ?? 'configured', input.instanceKey) : null
@@ -163,23 +164,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Never accept a shell command supplied by the panel: consume the exact server-side plan.
     const plan = plans.consume(input.planId, fingerprint(config, target))
     if (plan.pod) await assertPodInstance(config, plan.pod.instanceKey)
+    const execute = abortable(signal)
     if (plan.action === 'start-daemon') {
       if (!plan.daemon) throw fail('daemon_target_required', 'Prepare a new instance-bound review.')
-      await recheckDaemonStart(config, await discover(config, { checkProviders: false }), plan.daemon)
+      await recheckDaemonStart(config, await discover(config, { checkProviders: false, execute }), plan.daemon, { execute })
     }
     if (signal.aborted) throw fail('cancelled', 'Cancelled before creating a result terminal.')
     if (plan.action === 'console') {
       if (!plan.console) throw fail('console_changed', 'The TUI review is not instance-bound. Prepare a new review.')
-      await recheckTuiConsole(config, await discover(config, { checkProviders: false }), plan.console)
+      await recheckTuiConsole(config, await discover(config, { checkProviders: false, execute }), plan.console, { execute })
     }
     if (plan.action === 'send-instruction') {
       const target = plan.instruction
-      const current = target && (await listInstructionSeats(config, await discover(config))).find((seat: Seat) => seat.key === target.key)
+      const current = target && (await listInstructionSeats(config, await discover(config, { checkProviders: false, execute }), execute)).find((seat: Seat) => seat.key === target.key)
       if (!canInstruct(current) || current.session !== target?.session || current.runtime !== target?.runtime || (plan.pod && podKeyOf(current) !== plan.pod.key)) throw fail('seat_unavailable', 'The reviewed agent is no longer available and idle. No result terminal was created; refresh before preparing another instruction.')
     }
     if (plan.seatLaunch || plan.queueTask) {
       const reviewed = plan.seatLaunch || plan.queueTask
-      const current = (await listInstructionSeats(config, await discover(config))).find((seat: Seat) => seat.key === reviewed.key)
+      const current = (await listInstructionSeats(config, await discover(config, { checkProviders: false, execute }), execute)).find((seat: Seat) => seat.key === reviewed.key)
       if (plan.pod && podKeyOf(current) !== plan.pod.key) throw fail('pod_changed', 'The selected seat changed pods or is unavailable. Refresh before another review; no terminal was created.')
       if (plan.seatLaunch) {
         if (current?.status === 'running') return { noOp: true as const, detail: 'OpenRig reports the seat is already running and was left unchanged. No launch command or result terminal was created.' }
@@ -206,12 +208,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       ? await persistTerminalReceipt(orca.storage, `example:${plan.example.id}`, plan.example, accepted) : accepted
     return receipt
   })
-  orca.panels.handle('task.check', async input => {
+  orca.panels.handle('task.check', async (input, { signal }) => {
     if (!validTaskId(input.id)) throw fail('task_unowned', 'Choose a task ID prepared by this plugin')
     const record = await orca.storage.get(`task:${input.id}`)
     if (!record || typeof record !== 'object' || Array.isArray(record) || record.id !== input.id || typeof record.config !== 'string' || typeof record.destination !== 'string' || typeof record.summary !== 'string' || typeof record.bodyHash !== 'string' || !/^[a-f0-9]{64}$/.test(record.bodyHash) || (record.source !== undefined && record.source !== 'orca-gui@external')) throw fail('task_unowned', 'No saved request exists for this ID; inspect the original result terminal before any retry')
-    const config = await getConfig()
-    return checkTask(config, await discover(config), record)
+    const config = await getConfig(), execute = abortable(signal)
+    return checkTask(config, await discover(config, { checkProviders: false, execute }), record, execute)
   })
   orca.panels.handle('terminal.reveal', async input => {
     if (typeof input.terminalId !== 'string' || !/^term_[a-zA-Z0-9-]+$/.test(input.terminalId) || input.terminalId.length > 200) throw fail('terminal_unowned', 'Choose a terminal created by this plugin')
@@ -226,8 +228,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const records = await Promise.all(keys.map(key => orca.storage.get(key)))
     return { examples: records.filter(record => record && typeof record === 'object' && !Array.isArray(record) && record.configRoot === config.root).map(record => record as unknown as ExampleRecord) }
   })
-  orca.panels.handle('seats.list', async () => {
-    const config = await getConfig()
-    return { seats: await listSeats(config, await discover(config)) }
+  orca.panels.handle('seats.list', async (_input, { signal }) => {
+    const config = await getConfig(), execute = abortable(signal)
+    return { seats: await listSeats(config, await discover(config, { checkProviders: false, execute }), execute) }
   })
 }

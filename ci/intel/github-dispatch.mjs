@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // GitHub-hosted controller. Never waits for its own self-hosted runner.
+import { realpathSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -146,7 +147,7 @@ async function main(argv) {
   } finally { await writeFile(path.join(directory, 'result.json'), JSON.stringify(result, null, 2) + '\n') }
   console.log(JSON.stringify(result))
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   try { await main(process.argv.slice(2)) }
   catch (error) { console.error('::error::' + error.message.replace(/[\r\n]/g, ' ')); process.exitCode = 1 }
 }

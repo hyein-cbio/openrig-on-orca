@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -51,10 +52,9 @@ export async function runIntelCi(argv) {
     return result.stdout
   }
   try {
-    validateCell(suite, version)
+    validateCell(suite, version, process.version)
     requireIntelMac()
     if (process.getuid?.() === 0) throw new Error('Run the CI worker as an unprivileged user')
-    if (process.version !== `v${version}`) throw new Error('Node does not match the exact CI cell version')
     summary.source = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root, env })).stdout.trim()
     await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
     if (suite === 'orca') {
@@ -106,7 +106,7 @@ export async function runIntelCi(argv) {
       sandboxStarted = true
       await step('sandbox', process.execPath, ['scripts/intel/sandbox.mjs', '--install', '--approve-plugin', '--output', output])
       const report = JSON.parse(await readFile(path.join(output, 'report.json'), 'utf8'))
-      assertIntelReport(report, { install: true })
+      assertIntelReport(report, { install: true, nodeVersion: process.version })
       summary.live = { checks: report.checks.map(c => c.id), visual: report.visual }
     }
     await step('tracked-clean', 'git', ['diff', '--exit-code', 'HEAD'])
@@ -130,4 +130,4 @@ export async function runIntelCi(argv) {
   console.log(JSON.stringify(summary, null, 2))
   return summary.exitCode
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await runIntelCi(process.argv.slice(2))
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) process.exitCode = await runIntelCi(process.argv.slice(2))

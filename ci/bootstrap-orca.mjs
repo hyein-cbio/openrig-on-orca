@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { ORCA } from './settings.mjs'
 const exec = promisify(execFile)
+const MAX_DMG_BYTES = 512 * 1024 * 1024
 
 export function verifyArtifact(actual) {
   if (actual !== ORCA.sha256) throw new Error('Orca DMG checksum mismatch; refusing to mount or run it')
@@ -26,28 +27,40 @@ export async function installOrca(destination, { execute = exec, fetcher = fetch
   const response = await fetcher(ORCA.url, { signal: AbortSignal.timeout(180000) })
   if (!response.ok || !response.body) throw new Error('Official pinned Orca download failed')
   const hash = createHash('sha256')
-  const tap = new Transform({ transform(chunk, encoding, done) { hash.update(chunk); done(null, chunk) } })
+  let bytes = 0
+  const tap = new Transform({ transform(chunk, encoding, done) {
+    bytes += chunk.length
+    if (bytes > MAX_DMG_BYTES) { done(new Error('Official pinned Orca download exceeds the size limit')); return }
+    hash.update(chunk); done(null, chunk)
+  } })
   await pipeline(Readable.fromWeb(response.body), tap, createWriteStream(dmg, { flags: 'wx' }))
   verifyArtifact(hash.digest('hex'))
   await mkdir(mount)
-  let mounted = false
+  let mounted = false, failure
   try {
-    await execute('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], { timeout: 60000 })
+    await execute('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], { timeout: 60000 })
     mounted = true
     const app = path.join(destination, 'Orca.app')
-    await execute('ditto', [path.join(mount, 'Orca.app'), app], { timeout: 90000 })
-    await execute('codesign', ['--verify', '--deep', '--strict', app], { timeout: 60000 })
-    const signature = await execute('codesign', ['-dv', '--verbose=4', app])
+    await execute('/usr/bin/ditto', [path.join(mount, 'Orca.app'), app], { timeout: 90000 })
+    await execute('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { timeout: 60000 })
+    const signature = await execute('/usr/bin/codesign', ['-dv', '--verbose=4', app])
     verifySignature(signature.stderr)
     const cli = path.join(app, 'Contents', 'Resources', 'bin', 'orca')
     const version = await execute(cli, ['--version'])
     if (version.stdout.trim() !== ORCA.version) throw new Error('Installed Orca version differs from the pinned release')
     return { cli, version: ORCA.version, sha256: ORCA.sha256, teamId: ORCA.teamId }
+  } catch (error) {
+    failure = error
+    throw error
   } finally {
-    if (mounted) await execute('hdiutil', ['detach', mount], { timeout: 30000 })
+    try {
+      if (mounted) await execute('/usr/bin/hdiutil', ['detach', mount], { timeout: 30000 })
+    } catch (detachError) {
+      if (!failure) throw detachError
+    }
   }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   const destination = process.argv[2] ? path.resolve(process.argv[2]) : await mkdtemp(path.join(tmpdir(), 'openrig-orca-app-'))
   console.log(JSON.stringify(await installOrca(destination), null, 2))
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -20,7 +21,7 @@ export async function stageIntelPlugin(destination) {
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
   return destination
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false } })()) {
   const destination = process.argv[2] ? path.resolve(process.argv[2]) : await mkdtemp(path.join(tmpdir(), 'openrig-intel-plugin-'))
   await stageIntelPlugin(destination)
   console.log(JSON.stringify({ path: destination, target: 'darwin-x64', inspect: `orca plugin inspect ${quote(destination)} --json`, install: `orca plugin install ${quote(destination)} --json` }, null, 2))
