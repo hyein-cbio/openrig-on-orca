@@ -39,6 +39,14 @@ test('TUI sockets are short and private, created only by confirmation execution,
     assert.equal((await stat(runtime)).isDirectory(), true)
     process.kill(-child.pid, 'SIGTERM')
     await new Promise(resolve => child.once('exit', resolve))
+    // dash does not exec the inner shell, so this outer sh can exit while that shell's TERM trap is still removing the directory.
+    // Keep asserting ENOENT: a directory that is still present after the deadline fails the test.
+    const cleanupDeadline = Date.now() + 2000
+    for (;;) {
+      try { await stat(runtime) } catch (error) { if (error.code === 'ENOENT') break; throw error }
+      if (Date.now() >= cleanupDeadline) break
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
     await assert.rejects(stat(runtime), { code: 'ENOENT' })
   } finally { if (owned) await rm(runtime, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }) }
 })
