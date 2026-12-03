@@ -373,7 +373,7 @@ export async function checkPiLiveReconnect({ root, config, rig, rigVersion, work
     await enabled('#pod-instance-source')
     await probe('begin')
     await select('#pod-instance-source', 'configured')
-    await enabled('#go-dashboard'); await click('#go-dashboard')
+    await enabled('#view-dashboard'); await click('#view-dashboard')
     await enabled('#dashboard-pod'); await select('#dashboard-pod', pod.key)
     await enabled('#plugin-workspace'); await select('#plugin-workspace', workspace.id)
     await enabled(liveButton); await click(liveButton)

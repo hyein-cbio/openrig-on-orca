@@ -42,15 +42,15 @@ async function showReport(node, anchor) {
   hideReport(); const revision = reportEpoch, current = model, tip = $('seat-report-tooltip'), abort = typeof AbortController === 'function' ? new AbortController() : null
   reportAbort = abort; reportAnchor = anchor; anchor.setAttribute('aria-describedby', tip.id)
   const item = (tag, text) => { const element = document.createElement(tag); element.textContent = text; return element }
-  tip.replaceChildren(item('strong', `${node.id} · Last outbound record`), item('p', 'Reading a bounded native outbox preview…')); tip.hidden = false; placeReport(anchor)
+  tip.replaceChildren(item('strong', `${node.id} · Last outbound record`), item('p', 'Loading…')); tip.hidden = false; placeReport(anchor)
   let result
-  try { result = current?.source === 'inventory' && reportReader ? await reportReader(node.key, abort?.signal) : { status: 'unverified', detail: 'No native report lookup is available for this declaration/standalone preview.' } }
+  try { result = current?.source === 'inventory' && reportReader ? await reportReader(node.key, abort?.signal) : { status: 'unverified', detail: 'No preview in this view.' } }
   catch { result = { status: 'unverified', detail: 'Native report preview unavailable.' } }
   if (revision !== reportEpoch || current !== model || !anchor.isConnected) return
   tip.replaceChildren(item('strong', `${node.id} · ${result.status === 'recorded' ? result.kind || 'Recorded outbound message' : result.status === 'none' ? 'No recorded message found' : 'Preview unverified'}`))
   if (result.status === 'recorded' && typeof result.preview === 'string') {
     const preview = reportPrefix(result.preview), stamp = Number.isFinite(Date.parse(result.recordedAt)) ? new Date(result.recordedAt).toLocaleString() : 'Unknown time'
-    tip.append(item('p', `To: ${String(result.recipient || 'Unknown').slice(0, 300)} · Recorded: ${stamp}`), item('p', `Native delivery state: ${String(result.delivery || 'unknown').slice(0, 40)}`), item('pre', preview.preview), item('p', `${preview.previewBytes} / ${result.totalBytes ?? preview.previewBytes} UTF-8 bytes${result.truncated ? ' · truncated' : ''} · raw excerpt, not an LLM summary`), item('p', 'Seat history may include an earlier occupant. A recorded message does not prove acknowledgment or correct work.'))
+    tip.append(item('p', `To: ${String(result.recipient || 'Unknown').slice(0, 300)} · Recorded: ${stamp}`), item('p', `Delivery: ${String(result.delivery || 'unknown').slice(0, 40)}`), item('pre', preview.preview), item('p', `${preview.previewBytes} / ${result.totalBytes ?? preview.previewBytes} UTF-8 bytes${result.truncated ? ' · truncated' : ''} · raw excerpt`))
   } else tip.append(item('p', String(result.detail || 'No verified preview.').slice(0, 700)))
   placeReport(anchor)
 }
@@ -106,7 +106,6 @@ function origin(kind) {
   const inventory = kind === 'inventory'
   $('topology-origin').textContent = inventory ? 'Observed snapshot' : 'Not live status'
   $('topology-origin').classList.remove('stale')
-  $('topology-eyebrow').textContent = inventory ? 'NATIVE POD INVENTORY' : 'DECLARED TOPOLOGY'
   $('agent-noun').textContent = inventory ? 'seats' : 'agents'; $('entity-details').textContent = inventory ? 'SEAT DETAILS' : 'AGENT DETAILS'
   $('topology-stage').setAttribute('aria-label', inventory ? 'Native pod inventory' : 'Declared topology')
   $('inventory-legend').hidden = !inventory; $('declaration-legend').hidden = inventory
@@ -139,7 +138,7 @@ function fit() {
 function clearGraph() {
   cameraMode = 'fit'; hideReport(); epoch++; pendingRender = false; model = null; svg = null; svgText = ''; displayedView = null; displayedGeometry = ''; navigation.reset(); navigationMessage = ''; inventoryScope = displayedInventoryScope = null; diagram.replaceChildren(); details(null)
   $('topology-main').hidden = true; $('topology-back').hidden = true; $('topology-path').textContent = 'Main'; $('topology-view-summary').textContent = ''; $('direction').disabled = false; $('direction').hidden = false; $('topology-direction').hidden = true
-  $('empty').hidden = false; $('export').disabled = true; $('warnings').replaceChildren(); $('mermaid-source').value = ''
+  $('empty').hidden = false; $('export').disabled = true; $('warnings').replaceChildren()
   $('rig-name').textContent = 'No valid topology'
   for (const id of ['pod-count', 'agent-count', 'edge-count']) $(id).textContent = '—'
 }
@@ -147,7 +146,7 @@ function markDirty() {
   sourceChanged('yaml')
   loadEpoch++; epoch++; pendingRender = false; dirty = true; $('export').disabled = true; updatePiLiveControl()
   $('topology-main').disabled = true; $('topology-back').disabled = true
-  notice('Source changed · Render diagram to apply it. The map below is the previous snapshot.')
+  notice('Source changed · Render to apply.')
 }
 let observationFreshness = null
 const geometryKey = value => value && JSON.stringify([value.name, value.pods, value.nodes, [...value.edges].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))])
@@ -171,9 +170,9 @@ function updateMetadata(current, projection = projectTopology(current, navigatio
   $('warnings').replaceChildren(...current.warnings.map(message => { const li = document.createElement('li'); li.textContent = message; return li }))
   origin(current.source)
   $('export').disabled = dirty || pendingRender || !svg
-  if (dirty) notice('Source changed · The map is the previous snapshot. Render to apply the source.')
+  if (dirty) notice('Source changed · Render to apply.')
   else if (current.source === 'inventory') { updateObservationFreshness(observationFreshness); notice('') }
-  else notice('Ready · Declared topology only. Select an agent to inspect its settings.')
+  else notice('Ready · Select an agent to see its details.')
   // Completeness/timestamps can change without a geometry redraw. Keep exported
   // scope metadata in sync too; a prior complete SVG must not mask partial data.
   if (svg) {
@@ -192,7 +191,7 @@ function scheduleRender({ restoreCamera = false, focusNavigation = false } = {})
   if (!current) return Promise.resolve()
   const direction = rootKey !== null ? 'TB' : $('direction').value
   const camera = restoreCamera ? navigation.camera() : null
-  pendingRender = true; updatePiLiveControl(); $('export').disabled = true; notice('Rendering the declared topology locally…')
+  pendingRender = true; updatePiLiveControl(); $('export').disabled = true; notice('Rendering…')
   renderQueue = renderQueue.catch(() => {}).then(async () => {
     if (revision !== epoch) return
     const isDark = dark()
@@ -237,7 +236,7 @@ function scheduleRender({ restoreCamera = false, focusNavigation = false } = {})
       }
       details(projection.nodes.find(n => n.key === (camera?.selectedKey || selectedKey)) || projection.nodes.find(n => n.key === projection.view.rootKey) || projection.nodes[0])
       if (camera && camera.mode !== 'fit') { cameraMode = 'manual'; resize(camera.scale); viewport.scrollTo({ left: camera.left, top: camera.top }) } else fit()
-      pendingRender = false; updatePiLiveControl(); $('mermaid-source').value = code; updateMetadata(current, projection)
+      pendingRender = false; updatePiLiveControl(); updateMetadata(current, projection)
       if (focusNavigation) {
         const target = selectable().find(element => nodeId(element) === selected) || viewport
         restoringFocus = true
@@ -247,8 +246,8 @@ function scheduleRender({ restoreCamera = false, focusNavigation = false } = {})
       }
     } catch {
       if (revision !== epoch) return
-      clearGraph(); $('error').textContent = 'The local renderer could not draw this projection. Simplify the diagram or shorten its labels; no agent operation was requested.'; $('error').hidden = false
-      notice('Rendering failed. No source or diagram was uploaded.')
+      clearGraph(); $('error').textContent = 'Could not draw this diagram. Simplify it or shorten its labels.'; $('error').hidden = false
+      notice('Rendering failed.')
     }
   })
   return renderQueue
@@ -273,7 +272,7 @@ $('yaml-file').addEventListener('change', async event => {
     source.value = value; $('source-name').textContent = file.name.slice(0, 100); await renderSource()
   } catch {
     if (revision !== loadEpoch) return
-    clearGraph(); $('error').textContent = 'Could not read the selected file, or it exceeded 256 KiB. Nothing was uploaded.'; $('error').hidden = false; notice('File not loaded.')
+    clearGraph(); $('error').textContent = 'Could not read the file, or it exceeds 256 KiB.'; $('error').hidden = false; notice('File not loaded.')
   } finally { event.target.value = '' }
 })
 $('direction').addEventListener('change', () => { directionChosen = true; if (model) scheduleRender() })
@@ -287,7 +286,7 @@ $('export').addEventListener('click', async () => {
   try {
     if (window.orca?.files?.saveAs) {
       const result = await window.orca.files.saveAs({ suggestedName, mimeType: 'image/svg+xml', data })
-      reportSave(result.status === 'saved' ? 'SVG snapshot saved.' : 'Save cancelled; no file was written.')
+      reportSave(result.status === 'saved' ? 'SVG snapshot saved.' : 'Save cancelled.')
     } else {
       const url = URL.createObjectURL(new Blob([data], { type: 'image/svg+xml' })), link = document.createElement('a')
       link.href = url; link.download = suggestedName; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000)
@@ -332,7 +331,7 @@ export function displayPodSnapshot(pod, seats = [], observedAt = Date.now(), rel
     if (sameScope && model?.source === 'inventory' && svg && !dirty && previousRoot === navigation.rootKey && displayedView?.view.rootKey === navigation.rootKey && displayedGeometry === geometryKey(next) && geometryKey(model) === geometryKey(next)) { Object.assign(model, next); updateMetadata(model); return }
     sourceChanged('inventory'); origin('inventory'); model = next; dirty = false; $('error').hidden = true; scheduleRender({ restoreCamera: true })
   }
-  catch (error) { clearGraph(); $('rig-name').textContent = pod.label; $('topology-origin').textContent = 'Native inventory'; $('error').textContent = error.message; $('error').hidden = false; notice('The complete seat list remains below; no partial diagram was substituted.') }
+  catch (error) { clearGraph(); $('rig-name').textContent = pod.label; $('topology-origin').textContent = 'Native inventory'; $('error').textContent = error.message; $('error').hidden = false; notice('The seat list remains below.') }
 }
 adoptNativeTheme()
 if (innerWidth < 700) $('direction').value = 'TB'

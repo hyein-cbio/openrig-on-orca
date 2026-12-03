@@ -44,13 +44,13 @@ try {
   }
   await orca(['viewport', '--page', page, '--width', narrow ? '390' : '1200', '--height', narrow ? '844' : '1000'])
   if (process.argv.includes('--dark')) await evaluate('JSON.stringify((document.documentElement.classList.remove("light"),document.documentElement.classList.add("dark"),true))')
-  // The tab strip and its active control share one sticky surface; the title does not.
+  // The tab strip and its active control share one sticky surface.
   for (const [view, control] of [['preparation', 'scan-environment'], ['dashboard', 'dashboard-pod'], ['messages', 'messages-dashboard']]) {
     await evaluate(`JSON.stringify(document.getElementById("view-${view}").click() || true)`)
     assert.equal(await evaluate(`JSON.stringify(document.getElementById("${control}").closest(".panel-bar") !== null && document.getElementById("${control}").getClientRects().length > 0 && document.querySelectorAll(".context-row[id$='-context-bar']:not([hidden])").length === 1)`), true)
     if (view !== 'messages') {
       await evaluate('JSON.stringify(scrollTo(0, 200) || true)')
-      await until(async () => assert.equal(await evaluate('JSON.stringify(scrollY > 0 && document.querySelector(".plugin-heading").getBoundingClientRect().bottom < 0 && Math.abs(document.querySelector(".panel-bar").getBoundingClientRect().top) < 1)'), true))
+      await until(async () => assert.equal(await evaluate('JSON.stringify(scrollY > 0 && Math.abs(document.querySelector(".panel-bar").getBoundingClientRect().top) < 1)'), true))
       await evaluate('JSON.stringify(scrollTo(0, 0) || true)')
     }
   }

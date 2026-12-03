@@ -66,8 +66,8 @@ export function createPiLiveController(request: Request | null, view: View, matc
         if (preview && current.preview === preview) view.terminal?.(typeof terminal?.text === 'string' && typeof terminal.truncated === 'boolean' ? terminal : null)
         if (fx) {
           const activity = batch.activity === 'working' ? 'Working (current turn in progress)' : batch.activity === 'idle' ? 'Idle' : 'Unknown'
-          view.status(`${batch.more ? 'Loading recent completed fx turns…' : 'Following completed fx turns · read only'} · Activity: ${activity}`)
-        } else view.status(batch.more ? 'Loading recent records…' : 'Following recorded messages · read only')
+          view.status(`${batch.more ? 'Loading recent completed fx turns…' : 'Following completed fx turns'} · Activity: ${activity}`)
+        } else view.status(batch.more ? 'Loading recent records…' : 'Following recorded messages')
       }
       current.timer = setTimeout(() => { void poll(current, false) }, batch.waiting ? WAIT_MS : batch.more ? CATCHUP_MS : POLL_MS)
     } catch (error) {
@@ -75,7 +75,7 @@ export function createPiLiveController(request: Request | null, view: View, matc
       if (follow === current) {
         end(); reset(current)
         const busy = error && typeof error === 'object' && 'code' in error && error.code === 'pi_live_busy'
-        view.status(busy ? 'Close another Live Agent view before opening a new one.' : `The selected ${runtimeLabel} history could not be verified. No other session was opened.`, true)
+        view.status(busy ? 'Close another Live Agent view before opening a new one.' : `The selected ${runtimeLabel} history could not be verified.`, true)
       }
     }
   }

@@ -118,19 +118,16 @@ for (const button of document.querySelectorAll('[data-operation]')) button.addEv
 $('scan-environment').addEventListener('click', session.scan)
 $('save-provider').addEventListener('click', session.save)
 $('save-paths').addEventListener('click', session.save)
-$('go-dashboard').addEventListener('click', () => { if (session.viewSelectedDashboard()) $('view-dashboard').focus() })
 $('change-instance').addEventListener('click', () => { if (session.switchView('preparation')) ($('pod-instance-source').disabled ? $('view-preparation') : $('pod-instance-source')).focus() })
 $('check-instance').addEventListener('click', () => session.refreshPods())
 $('tui-start-port').addEventListener('input', event => session.editTuiPort(event.target.value))
 const openSelectedTui = () => { const c = session.state.inventory?.connection; if (c) void session.prepare('console', { consoleSource: c.source, instanceKey: c.key }) }
 for (const id of ['open-selected-tui', 'open-observed-tui']) $(id).addEventListener('click', openSelectedTui)
-$('refresh-seats').addEventListener('click', () => session.refreshPods())
 $('refresh-pods').addEventListener('click', () => session.refreshPods())
 $('auto-refresh').addEventListener('change', event => session.setAutoRefresh(event.target.checked))
 $('dashboard-pod').addEventListener('change', event => { if (session.selectPod(event.target.value)) void session.refreshRelations() })
 $('pod-instance-source').addEventListener('change', event => { void session.selectInventorySource(event.target.value) })
 $('connect-pod-instance').addEventListener('click', session.connectInventory)
-$('seat-start-connect').addEventListener('click', session.connectInventory)
 $('messages-dashboard').addEventListener('click', () => {
   if (session.switchView('dashboard')) ($('dashboard-pod').disabled ? $('view-dashboard') : $('dashboard-pod')).focus()
 })
@@ -163,40 +160,37 @@ function renderSeatStarts(state) {
   if (!pod) { $('seat-start-list').replaceChildren(); return }
   text('seat-start-heading', `Start seats · ${pod.label}`)
   const reasons = []
-  if (!state.host) reasons.push('Standalone preview: operations unavailable.')
-  if (state.diagramSource !== 'inventory') reasons.push('Return to native pod inventory before starting a seat.')
+  if (!state.host) reasons.push('Read-only preview.')
+  if (state.diagramSource !== 'inventory') reasons.push('Exit YAML preview first.')
   if (session.dirty()) reasons.push('Save configuration first.')
-  if (state.observation.seatsError || state.observation.missing) reasons.push('Refresh the stale/unavailable native seat snapshot first.')
+  if (state.observation.seatsError || state.observation.missing) reasons.push('Refresh pods first.')
   const mismatch = !state.inventory.connection.matchesConfigured
-  if (mismatch) reasons.push('Connect this observed instance for operations below.')
-  if (!state.workspaceId) reasons.push('Choose the result terminal workspace below.')
+  if (mismatch) reasons.push('Connect this instance below.')
+  if (!state.workspaceId) reasons.push('Choose an output workspace below.')
   if (!state.env?.snapshot.installed) reasons.push('Verify Node, OpenRig, tmux and SQLite first.')
   if (state.busy || state.autoRefresh?.inFlight) reasons.push('Wait for the current operation or observation.')
   text('seat-start-status', [`${candidates.length} eligible`, reasons[0]].filter(Boolean).join(' · '))
-  show('seat-start-connection', mismatch)
-  $('seat-start-connect').disabled = !state.host || state.busy || session.dirty() || Boolean(state.observation.seatsError)
   const list = $('seat-start-list'), active = document.activeElement
   const startSeatToRefocus = list.contains(active) ? active.dataset?.seatKey : null
   let replacement
   list.replaceChildren(...rows.map(seat => {
     const row = element('div', undefined, 'seat-start-row')
-    row.append(element('strong', seat.logicalId), element('small', `Recorded state: ${seat.status} · ${seat.runtime}`))
+    row.append(element('strong', seat.logicalId), element('small', `${seat.status} · ${seat.runtime}`))
     if (canStartSeat(seat)) {
       const start = actionButton(`Review start · ${seat.logicalId}`, 'launch-seat', { seatKey: seat.key })
       start.classList.add('primary'); start.dataset.seatKey = seat.key; row.append(start)
       if (seat.key === startSeatToRefocus && !start.disabled) replacement = start
-    } else row.append(element('small', !managedAgent(seat) ? 'Start unavailable for this seat or runtime.' : seat.attention || seat.lifecycle === 'attention_required' ? 'Attention is required; inspect the native TUI.' : seat.status === 'running' || seat.lifecycle === 'running' ? 'Already running.' : 'Cannot start in this state.'))
+    } else row.append(element('small', !managedAgent(seat) ? 'Start unavailable.' : seat.attention || seat.lifecycle === 'attention_required' ? 'Needs attention; check the TUI.' : seat.status === 'running' || seat.lifecycle === 'running' ? 'Already running.' : 'Cannot start in this state.'))
     return row
   }))
   if (startSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true })
 }
 function renderSeats(state) {
   const pod = session.selectedPod(), rows = session.podSeats(), liveAvailable = Boolean(liveVisible() && canStartFollowing() && liveConnection(state, pod))
-  text('selected-pod-heading', pod ? `${pod.label} · seat snapshot` : 'Seats')
+  text('selected-pod-heading', pod ? `Seats · ${pod.label}` : 'Seats')
   const list = $('live-seats'), active = document.activeElement
   const liveSeatToRefocus = list.contains(active) ? active.dataset?.liveSeat : null
-  const startSeatToRefocus = list.contains(active) && active.dataset?.operation === 'launch-seat' ? active.dataset.seatKey : null
-  const restoreFocus = replacement => { if (liveSeatToRefocus || startSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
+  const restoreFocus = replacement => { if (liveSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
   if (!pod || !rows.length) {
     list.replaceChildren(element('p', !pod ? 'Choose a pod to view seats.' : 'No seats observed.'))
     restoreFocus(); return
@@ -204,25 +198,21 @@ function renderSeats(state) {
   let replacement
   list.replaceChildren(...rows.map(seat => {
     const card = element('article', undefined, 'seat-card')
-    card.append(element('h3', `${seat.rigName} / ${seat.logicalId}`), element('p', `Status summary: ${seat.status}${seat.attention ? ' · attention requested' : ''}`, 'seat-lifecycle'), element('p', `Activity: ${seat.activity} · Runtime: ${seat.runtime}`, 'seat-activity'), element('code', seat.session || 'No session yet'))
-    const actions = element('div', undefined, 'toolbar')
-    const start = actionButton('Review seat start', 'launch-seat', { seatKey: seat.key })
-    if (seat.key === startSeatToRefocus && !start.disabled) replacement = start
-    actions.append(start)
+    card.append(element('h3', `${seat.rigName} / ${seat.logicalId}`), element('p', `Status: ${seat.status}${seat.attention ? ' · needs attention' : ''}`, 'seat-lifecycle'), element('p', `Activity: ${seat.activity} · Runtime: ${seat.runtime}`, 'seat-activity'), element('code', seat.session || 'No session yet'))
     if (seat.runtime === 'pi' || seat.runtime === 'fx') {
       const fx = seat.runtime === 'fx'
       const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !(fx ? canFollowFxSeat(seat) : canFollowPiSeat(seat))
       button.addEventListener('click', () => openLive(seat.key, button))
       if (seat.key === liveSeatToRefocus && !button.disabled) replacement = button
-      actions.append(button)
+      card.append(button)
     }
-    card.append(actions); return card
+    return card
   }))
   restoreFocus(replacement)
 }
 function renderUserReports(state) {
   const pod = session.selectedPod(), reporting = session.reportingSeats().find(s => s.key === state.reportSeatKey), data = state.userReports
-  choices('reporting-seat', session.reportingSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime}` })), state.reportSeatKey, 'Choose the reporting seat in this rig')
+  choices('reporting-seat', session.reportingSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime}` })), state.reportSeatKey, 'Choose a reporting seat')
   $('reporting-seat').disabled = state.busy || !state.host || !pod
   inputValue('user-report-sources', state.requestSourceText); $('user-report-sources').disabled = state.busy || !state.host
   $('load-user-reports').disabled = state.busy || !state.host || session.dirty() || !reporting?.session || state.diagramSource !== 'inventory' || Boolean(state.observation.seatsError)
@@ -231,7 +221,7 @@ function renderUserReports(state) {
 }
 function displayUserReportSnapshot(data, error = '') {
   text('user-report-error', error); show('user-report-error', Boolean(error))
-  text('user-report-status', data ? `${data.reports.length} stored resolution reports · ${error ? 'older retained snapshot' : data.status} · read ${new Date(data.observedAt).toLocaleString()}` : '')
+  text('user-report-status', data ? `${data.reports.length} reports · ${error ? 'older snapshot' : data.status} · read ${new Date(data.observedAt).toLocaleString()}` : '')
   list('user-report-notes', data?.notes || [])
   if (renderedUserReports === data) return
   renderedUserReports = data
@@ -240,9 +230,9 @@ function displayUserReportSnapshot(data, error = '') {
     return
   }
   $('user-report-list').replaceChildren(...data.reports.map(report => {
-    const card = element('article', undefined, 'seat-card'), detail = element('details'), caption = element('summary', `Read stored resolution · ${report.bodyBytes} / ${report.totalBytes} UTF-8 bytes${report.truncated ? ' · truncated' : ''}`)
-    card.append(element('h3', report.title), element('p', `Recorded task title${report.titleTruncated ? ' excerpt' : ''} · ${report.source} → ${data.reportingSeat}`), element('p', `Recorded task state: ${report.state} · updated ${new Date(report.updatedAt).toLocaleString()}`), element('code', `Source task: ${report.id}`), element('p', report.preview, 'report-preview'), element('small', `${new TextEncoder().encode(report.preview).length} / ${report.totalBytes} UTF-8-byte preview · expand the stored resolution below`))
-    detail.append(caption, element('pre', report.body)); card.append(detail, element('small', 'Original request resolution, not an independent verification or proof of user delivery.'))
+    const card = element('article', undefined, 'seat-card'), detail = element('details'), caption = element('summary', `Full reply · ${report.bodyBytes} / ${report.totalBytes} bytes${report.truncated ? ' · truncated' : ''}`)
+    card.append(element('h3', `${report.title}${report.titleTruncated ? '…' : ''}`), element('p', `${report.source} → ${data.reportingSeat} · ${report.state} · updated ${new Date(report.updatedAt).toLocaleString()}`), element('code', report.id), element('p', report.preview, 'report-preview'))
+    detail.append(caption, element('pre', report.body)); card.append(detail)
     return card
   }))
 }
@@ -253,8 +243,8 @@ function renderMessages(state) {
   if (!pod) reasons.push('Choose a pod in Dashboard.')
   if (state.diagramSource !== 'inventory') reasons.push('Exit YAML preview in Dashboard.')
   if (session.dirty()) reasons.push('Save configuration first.')
-  if (state.observation.seatsError || state.observation.missing) reasons.push('Refresh the unavailable/stale native seat snapshot.')
-  if (pod && !connection.matchesConfigured) reasons.push('Connect this instance first.')
+  if (state.observation.seatsError || state.observation.missing) reasons.push('Refresh recipients.')
+  if (pod && !connection.matchesConfigured) reasons.push('Connect this instance above.')
   if (!state.workspaceId) reasons.push('Choose an output workspace.')
   if (pod && !eligible.length) reasons.push('No running recipient. Check seats in Dashboard.')
   show('messages-routing', Boolean(pod && connection && !connection.matchesConfigured))
@@ -273,7 +263,7 @@ function renderExamples(state) {
   const step = EXAMPLE_STEPS[state.step]
   text('example-step-count', `Step ${state.step + 1} of ${EXAMPLE_STEPS.length}`); text('example-step-title', step.title); text('example-speaker', step.speaker); text('example-step-text', step.text)
   $('example-previous').disabled = state.busy || state.step === 0; $('example-next').disabled = state.busy || state.step === EXAMPLE_STEPS.length - 1; $('example-restart').disabled = state.busy
-  if (!state.examples.length) { $('example-records').replaceChildren(element('p', 'No recorded examples for this configured instance.')); return }
+  if (!state.examples.length) { $('example-records').replaceChildren(element('p', 'No examples yet.')); return }
   $('example-records').replaceChildren(...state.examples.map(record => {
     const card = element('article', undefined, 'seat-card')
     card.append(element('h3', record.kind === 'demo' ? 'Terminal demo · simulation only' : `${record.kind} · real-agent template`), element('code', record.specPath))
@@ -288,7 +278,7 @@ function renderReview(state) {
   if (!plan) { renderedReviewId = null; return }
   if (renderedReviewId !== plan.id) { $('review-effects').open = !plan.instruction; renderedReviewId = plan.id }
   text('review-title', plan.instruction ? 'Review message' : `Review · ${plan.title}`)
-  text('review-intro', plan.instruction ? 'Check the recipient and message, then send. Review valid for 5 minutes.' : 'No execution has been requested. Launch preparation may have created a private frozen bundle. This one-use review expires after five minutes.')
+  text('review-intro', plan.instruction ? 'Valid for 5 minutes.' : `Nothing has run yet.${plan.launchReview ? ' A private frozen bundle was created for this review.' : ''} Single use; expires in 5 minutes.`)
   text('review-essential', plan.instruction ? `${plan.queueTask ? 'Creates a Native queue request. ' : ''}Sending may invoke a model and allow file edits.` : ''); show('review-essential', Boolean(plan.instruction))
   $('confirm-operation').textContent = plan.instruction ? 'Send message' : 'Confirm and open in Orca terminal'
   const target = state.env?.workspaces.find(w => w.id === plan.workspaceId)
@@ -315,7 +305,7 @@ function renderReview(state) {
 function renderObservationStatus(state) {
   const current = session.observationStatus(), auto = state.autoRefresh, stamp = value => value ? new Date(value).toLocaleString() : 'No successful read'
   $('auto-refresh').checked = auto.enabled; $('auto-refresh').disabled = !state.host
-  text('auto-refresh-status', !auto.enabled ? '' : auto.inFlight ? 'Refreshing read-only observations…' : auto.paused ? `Paused · ${auto.paused}` : `Next read: ${stamp(auto.nextAt)} · ${auto.failures ? `${2 ** auto.failures}-minute failure backoff` : '1-minute interval'}`)
+  text('auto-refresh-status', !auto.enabled ? '' : auto.inFlight ? 'Refreshing…' : auto.paused ? `Paused · ${auto.paused}` : `Next read: ${stamp(auto.nextAt)}${auto.failures ? ` · ${2 ** auto.failures}-minute backoff` : ''}`)
   const times = $('observation-times'), age = state.podKey ? describeObservationTimes(current.seatsAt, current.relationsAt) : { text: '', title: '' }
   if (times.textContent !== age.text) times.textContent = age.text
   times.hidden = !state.podKey
@@ -323,7 +313,7 @@ function renderObservationStatus(state) {
   else if (times.getAttribute('title') !== age.title) times.setAttribute('title', age.title)
   const stale = Boolean(state.podKey && (current.seatsStale || current.relationsStale))
   show('observation-stale', stale)
-  text('observation-stale', `${current.seatsStale ? 'Seats are stale/unverified. ' : ''}${current.relationsStale ? 'Relationships are stale/incomplete. ' : ''}${current.seatsError || current.relationsError || 'Data at least one minute old is not confirmed current state.'}`)
+  text('observation-stale', `${current.seatsStale ? 'Seats are stale/unverified. ' : ''}${current.relationsStale ? 'Relationships are stale/incomplete. ' : ''}${current.seatsError || current.relationsError || 'Older than one minute.'}`)
   if (state.diagramSource === 'inventory') updateObservationFreshness(current)
 }
 function render(state) {
@@ -353,7 +343,7 @@ function render(state) {
   const canOpenTui = Boolean(connection && session.canPrepare('console', { consoleSource: connection.source, instanceKey: connection.key }))
   $('open-selected-tui').disabled = !canOpenTui || state.view !== 'preparation'
   $('open-observed-tui').disabled = !canOpenTui || state.view !== 'dashboard'
-  const tuiStatus = !hosted ? 'Open this panel inside Orca.' : waiting || state.autoRefresh?.inFlight ? 'Wait for the current operation or observation.' : dirty ? 'Save configuration first.' : !snapshot?.installed ? 'Verify Node, OpenRig, tmux and SQLite first.' : !reachable ? 'Check that the selected instance is reachable before opening its TUI.' : !state.workspaceId ? 'Choose a local Orca workspace for the TUI terminal.' : ''
+  const tuiStatus = !hosted ? 'Open this panel inside Orca.' : waiting || state.autoRefresh?.inFlight ? 'Wait for the current operation or observation.' : dirty ? 'Save configuration first.' : !snapshot?.installed ? 'Verify Node, OpenRig, tmux and SQLite first.' : !reachable ? 'Check that the instance is reachable first.' : !state.workspaceId ? 'Choose a local Orca workspace for the TUI terminal.' : ''
   text('open-tui-status', hosted && !canOpenTui ? tuiStatus : '')
   $('change-instance').disabled = waiting && state.busyKind !== 'read'
   text('pod-observation', state.inventory ? `${state.inventory.pods.length} pods · checked ${new Date(state.inventory.observedAt).toLocaleString()}` : '')
@@ -384,13 +374,10 @@ function render(state) {
   text('selected-instance', locationText)
   text('pod-connection', `${selectedLabel} · ${locationText}${reachable ? ' · Reachable' : ' · No current inventory'}`)
   show('tui-port-control', needsPort); inputValue('tui-start-port', state.tuiPort); $('tui-start-port').disabled = waiting || dirty
-  text('daemon-state', reachable ? 'Reachable.' : state.daemonCheckError || (portEdited ? 'The TUI port has not been verified for this connection. Check this instance again.' : instance?.detail || 'Not checked.'))
+  text('daemon-state', reachable ? 'Reachable.' : state.daemonCheckError || (portEdited ? 'Port not verified. Check the instance again.' : instance?.detail || 'Not checked.'))
   text('daemon-start-status', hosted ? [session.daemonStartReason(), reachable && instance?.startPrerequisite].filter(Boolean).join(' ') : '')
   $('check-instance').disabled = !hosted || waiting || dirty || !env
   text('configured-instance', env ? `Plugin operation routing: ${env.config.instanceHome || `${env.config.root}/instance`} · http://127.0.0.1:${env.config.daemonPort}\nCLI: ${snapshot?.tools.rig || 'unavailable'} · ${snapshot?.rigVersion || 'unverified version'}` : '')
-  text('dashboard-daemon', connection ? `${connection.endpoint} · ${connection.matchesConfigured ? 'Operations route to this instance' : 'Operations locked: plugin connection differs'}` : 'No verified pod inventory.')
-  $('go-dashboard').disabled = !hosted || waiting || dirty || !env
-  $('refresh-seats').disabled = !hosted || waiting || dirty || !env
   $('refresh-examples').disabled = !hosted || waiting || dirty || !snapshot?.installed
   choices('instruction-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime} · ${s.activity}`, disabled: !canQueueTask(s) })), state.input.instructionSeat, 'Choose one existing running agent')
   choices('task-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime}`, disabled: !canQueueTask(s) })), state.input.taskSeat, 'Choose one existing running agent')
@@ -403,15 +390,15 @@ function render(state) {
   show('plugin-receipt', Boolean(state.receipt && !state.plan))
   if (state.receipt) {
     const receipt = state.receipt
-    text('receipt-summary', `${receipt.title || 'Existing result'} · ${receipt.workspaceName || receipt.workspaceId || 'workspace'} · ${receipt.terminalId}\nVisibility: ${receipt.visibility || 'unverified'}. ${receipt.visibilityDetail || 'Inspect the terminal before interpreting the operation result.'}`)
-    text('receipt-warning', receipt.warning || 'A terminal receipt is not proof of delivery, startup, acknowledgment or completion.')
-    text('receipt-recovery', receipt.recoveryCommand || 'Use Reveal existing result terminal; do not repeat the original action.')
+    text('receipt-summary', `${receipt.title || 'Result'} · ${receipt.workspaceName || receipt.workspaceId || 'workspace'} · ${receipt.terminalId}${receipt.visibility === 'shown' ? '' : `\n${receipt.visibilityDetail || 'Terminal tab not verified.'}`}`)
+    text('receipt-warning', receipt.warning || '')
+    text('receipt-recovery', receipt.recoveryCommand || ''); show('receipt-recovery', Boolean(receipt.recoveryCommand))
   }
   $('reveal-terminal').disabled = waiting || !hosted
   show('plugin-task', Boolean(state.task && !state.plan))
   if (state.task) { text('task-id', state.task.id); text('task-state', `Destination: ${state.task.destination} · Registration: ${state.task.registration} · Recorded state: ${state.task.state}`); text('task-detail', state.task.detail) }
   const reply = state.task?.registration === 'verified' ? state.task.resolution : null
-  show('task-resolution-card', Boolean(reply)); text('task-resolution', reply?.body || ''); text('task-resolution-meta', reply ? `Stored resolution · ${reply.bytes} / ${reply.totalBytes} UTF-8 bytes${reply.truncated ? ' · truncated' : ''}` : '')
+  show('task-resolution-card', Boolean(reply)); text('task-resolution', reply?.body || ''); text('task-resolution-meta', reply ? `Reply · ${reply.bytes} / ${reply.totalBytes} bytes${reply.truncated ? ' · truncated' : ''}` : '')
   $('check-task').disabled = waiting || dirty || !hosted
   syncAgeClock()
 }

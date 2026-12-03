@@ -21,10 +21,10 @@ orca plugin check . --json
 
 Current automated results:
 
-- Core/parser/controller tests and the retained native-control/worker regression tests pass. The command output supplies the current totals.
+- Core/parser/controller tests and the worker regression tests pass. The command output supplies the current totals.
 - TypeScript strict checking passes.
 - Manifest/HTML checks enforce one contributed panel with exactly three internal tabs and inline topology; source/content hashes reject stale viewer builds.
-- `plugin check` validates the manifest but does not execute HTML. The old components scenarios are not registered panels or evidence of the current GUI. Actual HTML navigation and rendering are covered separately below.
+- `plugin check` validates the manifest but does not execute HTML. Actual HTML navigation and rendering are covered separately below.
 - The allowlisted staging artifact passed `plugin inspect`. Do not use a source directory containing development node_modules, indexes, or sockets directly as a distribution folder.
 
 ## Real Orca integration tests
@@ -84,8 +84,6 @@ A fresh profile's onboarding modal previously obscured captures. The test now fo
 
 **Real light/dark captures were validated on the Orca 1.4.258 release app without computer use.** This is not a general public `--skip-onboarding` CLI option. It is a version-pinned test migration seed that must be revalidated when Orca changes. No running database or TCC permissions are edited.
 
-Actual captures: [light](images/example-window-light.png), [dark](images/example-window-dark.png).
-
 ## CircleCI validation boundaries
 
 These results are from the original managed macOS four-job matrix (secret gate, two core jobs, and one live job). See [CI.md](CI.md#matrix) for the current Node/OpenRig matrix.
@@ -121,7 +119,7 @@ These checks do not send to a real agent or prove model acknowledgment/completio
 
 ## Single-seat start and durable task registration
 
-Offline coverage includes never-started registrations without fabricated session addresses; start consent; already-running no-op behavior; model/cwd changes; shell/kernel/unknown targets; busy-agent durable destinations; private exclusive body staging; literal title/body argv; fixed request IDs; and read-only registration checks for matching, missing, changed-content and changed-instance responses. The shared HTML session-controller tests and retained native-control regressions exercise startup acknowledgment and registration snapshots without resubmitting work.
+Offline coverage includes never-started registrations without fabricated session addresses; start consent; already-running no-op behavior; model/cwd changes; shell/kernel/unknown targets; busy-agent durable destinations; private exclusive body staging; literal title/body argv; fixed request IDs; and read-only registration checks for matching, missing, changed-content and changed-instance responses. The shared HTML session-controller tests exercise startup acknowledgment and registration snapshots without resubmitting work.
 
 Real OpenRig 0.7.12 and 0.7.13 were each connected only to an isolated mock HTTP server: the generated start command made one single-node launch POST (no subset/fresh/stop/model fields), queue creation made one POST preserving its ID, destination, declared external source and multiline body, and registration readback added no POST. These are native CLI/API contract checks, not live-agent startup or model-work validation. Existing live teams, kernel, accounts and global settings were not modified; CI was not monitored.
 
@@ -232,7 +230,7 @@ Security regressions deliberately diverge the checkout from the copied scanner i
 - Operational migration of an existing daemon after account-path changes.
 - Orca-managed account export: not provided because the current host API does not support it.
 - Remote/WSL host connections: explicitly refused as outside v0.1's scope.
-- Full pixel-baseline UI regression testing. Current coverage uses controller/worker tests, retained native-control regressions, isolated browser interaction checks and real HTML panel captures.
+- Full pixel-baseline UI regression testing. Current coverage uses controller/worker tests, isolated browser interaction checks and real HTML panel captures.
 
 ## Integration issues resolved
 

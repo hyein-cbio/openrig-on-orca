@@ -34,7 +34,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   const validInventory = value => Array.isArray(value?.pods) && Array.isArray(value.seats) && typeof value.connection?.key === 'string' && /^[a-f0-9]{64}$/.test(value.connection.key)
   const validRelations = (value, instanceKey, podKey) => value?.instanceKey === instanceKey && value.podKey === podKey && ['complete', 'partial', 'unavailable'].includes(value.status) && Array.isArray(value.memberKeys) && Array.isArray(value.edges) && value.edges.length <= 160 && Array.isArray(value.notes)
   const dirty = () => JSON.stringify(state.draft) !== JSON.stringify(state.env?.config || null)
-  function requireHost() { if (!state.host) throw new Error('Open this page inside the OpenRig for Orca plugin to use operations. The standalone preview is read-only.') }
+  function requireHost() { if (!state.host) throw new Error('Read-only preview. Open in Orca to make changes.') }
   async function work(fn, kind = 'operation') {
     if (disposed || state.busy) return
     refreshLoop?.cancel()
@@ -67,7 +67,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   }
   function storeRelations(result, memberKeys) {
     const different = JSON.stringify([...result.memberKeys].sort()) !== JSON.stringify([...memberKeys].sort())
-    const next = different ? { ...result, status: 'partial', notes: [...result.notes, 'Membership changed while loading relationships. Refresh the pod snapshot; unmatched endpoints are not drawn.'] } : result
+    const next = different ? { ...result, status: 'partial', notes: [...result.notes, 'Membership changed while loading relationships. Refresh pods.'] } : result
     if (next.status === 'unavailable' && state.relations?.podKey === next.podKey && state.relations?.instanceKey === next.instanceKey && state.relations.status !== 'loading') {
       state.observation.relationsError = 'Relationship lookup unavailable; showing the previous relationship snapshot.'; return
     }
@@ -90,7 +90,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     if (state.busy || state.autoRefresh?.inFlight) return 'Wait for the current operation or observation.'
     if (dirty()) return 'Save configuration before reviewing a start.'
     if (!state.env?.snapshot.installed) return 'Verify Node, OpenRig, tmux and SQLite first.'
-    if (selectedReachable()) return 'The selected instance is reachable. No restart is offered.'
+    if (selectedReachable()) return 'The selected instance is already reachable.'
     if (state.daemonCheckError || !matchesSelectedDaemon()) return state.daemonCheckError || 'Check the selected instance and port before reviewing a start.'
     if (state.daemonTarget.status !== 'startable') return state.daemonTarget.detail
     if (!state.workspaceId) return 'Choose a local Orca workspace for the result terminal.'
@@ -122,7 +122,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     try {
       const inventory = await call('pods.list', { source: state.inventorySource }, { timeoutMs: 120000 })
       if (disposed) return
-      if (!validInventory(inventory)) throw new Error('Native pod observation is incomplete; no target was guessed.')
+      if (!validInventory(inventory)) throw new Error('Pod observation is incomplete.')
       const sameInstance = !previous || previous.connection.key === inventory.connection.key
       storeInventory(inventory)
       state.observation.seatsAt = now(); state.observation.seatsError = ''; state.observation.missing = false; state.observation.identityChanged = false
@@ -134,7 +134,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     } catch (error) {
       if (disposed) return
       state.podError = error instanceof Error ? error.message : String(error)
-      state.observation.seatsError = 'Seat lookup failed; the retained snapshot is stale, not current state.'; refreshLoop?.failure()
+      state.observation.seatsError = 'Seat lookup failed; showing a stale snapshot.'; refreshLoop?.failure()
     }
   }
   async function loadRelations() {
@@ -143,7 +143,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     const { key: instanceKey, source } = inventory.connection, podKey = pod.key, memberKeys = podSeats().map(s => s.key)
     const same = () => !disposed && state.inventory?.connection.key === instanceKey && state.podKey === podKey
     syncReportingSeat()
-    if (!state.relations) state.relations = { instanceKey, podKey, memberKeys, observedAt: 0, status: 'loading', edges: [], notes: ['Reading native compact relationship metadata…'] }
+    if (!state.relations) state.relations = { instanceKey, podKey, memberKeys, observedAt: 0, status: 'loading', edges: [], notes: ['Reading relationships…'] }
     emit()
     try {
       const result = await call('pods.edges', { source: source || state.inventorySource, instanceKey, podKey }, { timeoutMs: 120000 })
@@ -152,8 +152,8 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       storeRelations(result, memberKeys); syncReportingSeat(); if (state.observation.relationsError) refreshLoop?.failure(); else recordFullSuccess()
     } catch {
       if (same()) {
-        state.observation.relationsError = 'Relationship lookup failed; any retained lines are from an older snapshot.'; refreshLoop?.failure()
-        if (!state.relations || state.relations.status === 'loading') state.relations = { instanceKey, podKey, memberKeys, observedAt: 0, status: 'unavailable', edges: [], notes: ['Relationship observation unavailable. Missing lines are unverified, not proof that no connection exists.'] }
+        state.observation.relationsError = 'Relationship lookup failed; showing older lines.'; refreshLoop?.failure()
+        if (!state.relations || state.relations.status === 'loading') state.relations = { instanceKey, podKey, memberKeys, observedAt: 0, status: 'unavailable', edges: [], notes: ['Relationship observation unavailable; missing lines are unverified.'] }
       }
     }
   }
@@ -170,7 +170,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       if (next.connection.key !== instanceKey) { state.observation.identityChanged = true; throw new Error('Instance changed') }
       if (!next.pods.some(p => p.key === podKey)) { state.observation.missing = true; throw new Error('Selected pod missing') }
     } catch {
-      if (current()) { if (state.observation.identityChanged || state.observation.missing) { state.userReports = null; state.reportSeatKey = ''; state.reportSeatPinned = true; state.userReportError = 'The observed rig/instance context changed or disappeared. Inspect it manually before another report read.' } state.observation.seatsError = state.observation.identityChanged ? 'Instance changed. Auto refresh is paused; inspect and refresh manually.' : state.observation.missing ? 'The selected pod was not returned. Its previous snapshot is stale; no other pod was selected.' : 'Automatic seat lookup failed. Showing the last successful snapshot, not current state.'; state.podError = state.observation.seatsError }
+      if (current()) { if (state.observation.identityChanged || state.observation.missing) { state.userReports = null; state.reportSeatKey = ''; state.reportSeatPinned = true; state.userReportError = 'The rig or instance changed. Check it before reading reports.' } state.observation.seatsError = state.observation.identityChanged ? 'Instance changed. Auto refresh paused; refresh manually.' : state.observation.missing ? 'The selected pod was not returned; its snapshot is stale.' : 'Automatic seat lookup failed; showing the last snapshot.'; state.podError = state.observation.seatsError }
       return false
     }
     let result
@@ -183,7 +183,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
     if (!members.some(s => s.key === state.input.instructionSeat)) state.input.instructionSeat = ''
     if (!members.some(s => s.key === state.input.taskSeat)) state.input.taskSeat = ''
     if (validRelations(result, instanceKey, podKey)) storeRelations(result, memberKeys)
-    else state.observation.relationsError = 'Automatic relationship lookup failed. Showing the older relationship snapshot, not current connections.'
+    else state.observation.relationsError = 'Automatic relationship lookup failed; showing older relationships.'
     syncReportingSeat()
     const ok = !state.observation.relationsError && state.relations?.status === 'complete'
     if (ok) state.observation.lastSuccessAt = Math.min(state.observation.seatsAt, state.observation.relationsAt)
@@ -233,7 +233,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         if (dirty() || !state.inventory || !selectedPod() || state.diagramSource !== 'inventory' || state.observation.seatsError) throw new Error('Refresh a saved native rig/pod before reading user reports.')
         const seat = reportingSeats().find(s => s.key === state.reportSeatKey)
-        if (!seat) throw new Error('Choose the reporting seat. Its name alone is not treated as a lead role.')
+        if (!seat) throw new Error('Choose the reporting seat.')
         state.reportSeatPinned = true
         const sources = requestSources(state.requestSourceText), instanceKey = state.inventory.connection.key, podKey = state.podKey, seatKey = seat.key
         state.userReportError = ''
@@ -242,9 +242,9 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           if (disposed) return
           if (state.inventory?.connection.key !== instanceKey || state.podKey !== podKey || state.reportSeatKey !== seatKey || result?.instanceKey !== instanceKey || result.podKey !== podKey || result.seatKey !== seatKey || result.rigId !== seat.rigId || JSON.stringify(result.sources) !== JSON.stringify(sources) || !['ready', 'partial', 'unverified'].includes(result.status) || !Array.isArray(result.reports) || result.reports.length > 10 || !Array.isArray(result.notes)) throw new Error('The report context changed or returned incomplete data.')
           if (result.reports.some(r => typeof r.body !== 'string' || new TextEncoder().encode(r.body).length > 16384 || typeof r.preview !== 'string' || new TextEncoder().encode(r.preview).length > 500 || !sources.includes(r.source))) throw new Error('A report exceeded its bounded source/body projection.')
-          if (result.status === 'unverified' && state.userReports?.reports.length) state.userReportError = 'Native report reads are unverified. The last successful report snapshot is retained; its original read time still applies.'
+          if (result.status === 'unverified' && state.userReports?.reports.length) state.userReportError = 'Report read unverified; showing the last snapshot.'
           else state.userReports = result
-        } catch { if (!disposed) state.userReportError = 'User report read failed or changed context. Any retained cards are an older report snapshot; no report was generated.' }
+        } catch { if (!disposed) state.userReportError = 'Report read failed; showing older cards.' }
       }, 'read')
     },
     setAutoRefresh(value) { refreshLoop.setEnabled(value) },
@@ -268,7 +268,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       const inventory = state.inventory, pod = selectedPod(), seat = podSeats().find(s => s.key === seatKey)
       const base = { instanceKey: inventory?.connection.key || '', podKey: pod?.key || '', seatKey, observedAt: now() }
       const unknown = detail => ({ ...base, status: 'unverified', detail })
-      if (disposed || !state.host || !inventory || !pod || !seat || dirty() || state.observation.seatsError || state.diagramSource !== 'inventory') return unknown('Preview unavailable for this saved native pod. No YAML or terminal output was used.')
+      if (disposed || !state.host || !inventory || !pod || !seat || dirty() || state.observation.seatsError || state.diagramSource !== 'inventory') return unknown('Preview unavailable for this pod.')
       const cached = reportCache.get(seatKey)
       if (cached && now() < cached.expires) return cached.promise
       if (reportReads >= 2) return unknown('Other report previews are loading. Hover or focus this seat again shortly.')
@@ -284,7 +284,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           if (prefix.truncated || !Number.isSafeInteger(result.totalBytes) || result.totalBytes < prefix.previewBytes) throw new Error('Invalid preview byte budget')
           return { ...metadata, preview: prefix.preview, previewBytes: prefix.previewBytes, totalBytes: result.totalBytes, truncated: result.truncated === true,
             recordId: String(result.recordId || '').slice(0, 200), recordedAt: String(result.recordedAt || '').slice(0, 80), recipient: String(result.recipient || '').slice(0, 300), delivery: String(result.delivery || 'unknown').slice(0, 40), kind: String(result.kind || 'Recorded outbound message').slice(0, 80) }
-        } catch { return unknown('Native outbox preview unavailable. No report was inferred from terminal output or a task title.') }
+        } catch { return unknown('Outbox preview unavailable.') }
         finally { reportReads-- }
       })()
       const entry = { promise, expires: Infinity }; reportCache.set(seatKey, entry)
@@ -323,7 +323,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         apply(next)
         await loadPods(key)
         if (disposed) return
-        state.notice = 'Plugin routing now uses the explicitly observed instance. No native settings, daemon, kernel or agent was started or changed.'
+        state.notice = 'Operations now use this instance.'
       })
     },
     switchView(view) {
@@ -352,7 +352,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           if (disposed) return
           state.examples = examples
         }
-        catch { if (disposed) return; state.warning = 'Environment checked, but example records could not be read. No action was retried.' }
+        catch { if (disposed) return; state.warning = 'Environment checked, but example records could not be read.' }
         await loadPods(keepKey)
       }, 'read')
     },
@@ -362,7 +362,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         const next = await call('config.save', { ...state.draft })
         if (disposed) return
         apply(next)
-        state.notice = 'Configuration saved. No installation, login or agent launch was requested.'
+        state.notice = 'Configuration saved.'
         try {
           const examples = (await call('examples.list')).examples
           if (disposed) return
@@ -371,7 +371,6 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         await loadPods()
       })
     },
-    viewSelectedDashboard() { if (!session.switchView('dashboard')) return false; session.setDiagramSource('inventory'); return true },
     async refreshSeats() {
       await work(async () => {
         if (dirty()) throw new Error('Save configuration before reading seats from another instance.')
@@ -406,7 +405,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       await work(async () => {
         state.plan = null // Consume the visible review before the potentially ambiguous operation. Never auto-retry.
         if (plan.action === 'start-daemon') { state.daemonTarget = null; state.checkedTuiPort = null; state.daemonCheckError = 'Check the selected instance after inspecting the result terminal. Do not repeat an unverified start.' }
-        if (plan.queueTask) state.task = { id: plan.queueTask.id, destination: plan.queueTask.destination, registration: 'unverified', state: 'unknown', detail: 'Create requested. Reconcile this ID before retrying; an ID is not proof of persistence.' }
+        if (plan.queueTask) state.task = { id: plan.queueTask.id, destination: plan.queueTask.destination, registration: 'unverified', state: 'unknown', detail: 'Create requested. Check this ID before retrying.' }
         const result = await call('setup.execute', { planId: plan.id, workspaceId: state.workspaceId, ...(plan.seatLaunch ? { acceptStartupRisk: state.startupRisk } : {}) })
         if (disposed) return
         state.startupRisk = false
@@ -416,14 +415,14 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         if (result.task) state.task = result.task
         if (plan.instruction) { state.input.instruction = ''; state.input.instructionSeat = '' }
         if (plan.action === 'create-task') { state.input.taskSeat = ''; state.input.summary = ''; state.input.body = '' }
-        state.notice = 'A result terminal was created. Its creation is not proof of command success, startup or completion.'
+        state.notice = 'Opened in a result terminal. Check its output.'
         if (plan.example) {
           try {
             const examples = (await call('examples.list')).examples
             if (disposed) return
             state.examples = examples
           }
-          catch { if (disposed) return; state.warning = 'The result terminal was already created, but refreshing example records failed. Inspect it; do not repeat the action.' }
+          catch { if (disposed) return; state.warning = 'The result terminal was created, but example records could not be refreshed. Do not repeat the action.' }
         }
       })
     },

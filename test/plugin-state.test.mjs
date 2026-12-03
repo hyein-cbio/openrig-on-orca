@@ -36,7 +36,7 @@ test('failed stored-report reads retain a visibly older successful snapshot and 
   let unavailable = false, current = [structuredClone(seat)]
   const f = fixture({ 'seats.list': () => ({ seats: current }), 'user.reports': input => reportResult(input, unavailable ? { status: 'unverified', reports: [] } : {}) })
   await ready(f); f.session.selectReportingSeat(seat.key); await f.session.loadUserReports(); const previous = f.state.userReports
-  unavailable = true; await f.session.loadUserReports(); assert.equal(f.state.userReports, previous); assert.match(f.state.userReportError, /last successful/)
+  unavailable = true; await f.session.loadUserReports(); assert.equal(f.state.userReports, previous); assert.match(f.state.userReportError, /showing the last snapshot/)
   current = [{ ...seat, key: '["rig-1","dev.other"]', logicalId: 'dev.other', session: 'dev-other@demo' }]
   await f.session.refreshPods(); await f.session.refreshPods(); assert.equal(f.state.reportSeatKey, ''); assert.equal(f.state.reportSeatPinned, true); assert.equal(f.state.userReports, null)
 })
@@ -49,7 +49,7 @@ test('a late stored-report response cannot repopulate report bodies after dispos
 test('Preparation selects the observed instance, Dashboard navigation preserves it and TUI review needs no pod', async () => {
   const f = fixture({ 'setup.prepare': input => plan({ action: input.action }) }); await f.session.scan(); f.session.selectWorkspace('work')
   await f.session.selectInventorySource('configured'); const count = f.calls.length
-  assert.equal(f.session.viewSelectedDashboard(), true); assert.equal(f.calls.length, count); assert.equal(f.state.view, 'dashboard'); assert.equal(f.state.inventorySource, 'configured'); assert.equal(f.state.podKey, '')
+  assert.equal(f.session.switchView('dashboard'), true); assert.equal(f.calls.length, count); assert.equal(f.state.view, 'dashboard'); assert.equal(f.state.inventorySource, 'configured'); assert.equal(f.state.podKey, '')
   assert.equal(f.state.inventory.connection.key, 'b'.repeat(64)); assert.equal(f.state.inventory.connection.source, 'configured')
   assert.equal(f.calls.filter(c => c.name === 'pods.list').at(-1).input.source, 'configured'); assert.equal(f.calls.some(c => c.name === 'config.save' || c.name === 'setup.execute'), false)
   assert.equal(f.session.canPrepare('console', { consoleSource: 'configured' }), true)
@@ -62,7 +62,7 @@ test('Preparation selects the observed instance, Dashboard navigation preserves 
   assert.equal(f.session.canPrepare('console', checked), false)
   f.session.switchView('preparation'); assert.equal(f.session.canPrepare('console', checked), true)
   await f.session.prepare('console', checked); assert.equal(f.calls.at(-1).input.instanceKey, connection.key)
-  f.session.viewSelectedDashboard(); assert.equal(f.state.diagramSource, 'inventory'); assert.equal(f.state.inventorySource, 'configured')
+  f.session.switchView('dashboard'); f.session.setDiagramSource('inventory'); assert.equal(f.state.diagramSource, 'inventory'); assert.equal(f.state.inventorySource, 'configured')
   f.session.editConfig('daemonPort', '17459'); const readCount = f.calls.length; await f.session.selectInventorySource('tui'); assert.equal(f.state.inventorySource, 'configured'); assert.equal(f.calls.length, readCount)
 })
 test('offline existing instance needs a checked port, workspace and one-use review; routing stays unchanged', async () => {
@@ -172,7 +172,7 @@ test('standalone preview cannot call a worker or enable mutations', async () => 
   session.selectWorkspace('work')
   assert.equal(session.canPrepare('install-tmux'), false)
   await session.scan()
-  assert.match(session.state.error, /standalone preview is read-only/)
+  assert.match(session.state.error, /Read-only preview/)
   assert.equal(session.switchView('dashboard'), true)
 })
 test('instruction review and confirmation use the same server plan and never send a command from the UI', async () => {
@@ -228,7 +228,7 @@ test('accepted example receipts survive a failed example refresh and do not dupl
   let reads = 0
   const f = fixture({ 'examples.list': () => { if (++reads > 1) throw new Error('Refresh failed'); return { examples: [] } }, 'setup.prepare': () => plan({ action: 'example-demo', example: { id: '0123456789ab' } }), 'setup.execute': () => ({ terminalId: 'term-example' }) })
   await ready(f); await f.session.prepare('example-demo'); await f.session.confirm()
-  assert.equal(f.state.receipt.terminalId, 'term-example'); assert.match(f.state.warning, /already created/)
+  assert.equal(f.state.receipt.terminalId, 'term-example'); assert.match(f.state.warning, /terminal was created.*Do not repeat/)
   assert.equal(f.calls.filter(c => c.name === 'setup.execute').length, 1)
 })
 for (const [failure, reveal] of [

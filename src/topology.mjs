@@ -17,8 +17,8 @@ export function parseTopology(source) {
   if (new TextEncoder().encode(source).length > TOPOLOGY_LIMITS.bytes) problem('YAML exceeds the 256 KiB local input limit.')
   let document
   try { document = parseDocument(source, { uniqueKeys: true, strict: true, schema: 'core', merge: false, logLevel: 'silent' }) }
-  catch { return problem('YAML could not be parsed. Check its structure; no source excerpt was logged.') }
-  if (document.errors.length || document.warnings.length) problem('Invalid, duplicate-key, multi-document or custom-tag YAML. Check the source; it was not logged.')
+  catch { return problem('YAML could not be parsed. Check its structure.') }
+  if (document.errors.length || document.warnings.length) problem('Invalid, duplicate-key, multi-document or custom-tag YAML.')
   // Walk the AST before materializing objects. Aliases and excessive nesting are not needed for this projection.
   const pending = [[document.contents, 0]]
   let count = 0
@@ -78,7 +78,7 @@ export function parseTopology(source) {
   }
   for (const [fallback, pod] of podEntries) addEdges(get(pod, 'edges'), get(pod, 'id') ?? fallback)
   addEdges(get(spec, 'edges'))
-  if (nodes.some(node => node.runtime === 'Not declared here' || node.model === 'Not declared here')) warn('Runtime/model values may be defined in AgentSpecs or native defaults. Referenced files and effective settings are not resolved.')
+  if (nodes.some(node => node.runtime === 'Not declared here' || node.model === 'Not declared here')) warn('Runtime/model values from AgentSpecs or native defaults are not resolved.')
   return { name: text(get(spec, 'name'), 'Untitled rig', 100), pods, nodes, edges, warnings }
 }
 

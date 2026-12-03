@@ -37,7 +37,7 @@ export function createPiLiveView(root: HTMLElement) {
     const fx = runtime === 'fx'
     runtimeBadge.textContent = fx ? 'NATIVE FX / READ ONLY' : 'NATIVE PI / READ ONLY'
     scroll?.setAttribute('aria-label', fx ? 'Completed fx turns' : 'Pi transcript')
-    completed.textContent = fx ? 'Timeline shows completed turns only, not live typing. This viewer does not save them.' : 'Completed records only; this viewer does not save them.'
+    completed.textContent = fx ? 'Completed turns only, not live typing.' : 'Completed records only.'
     previewButton.hidden = !fx; setPreview(false)
     transcript.clear(); skipped = 0; omitted = false
     log.hidden = note.hidden = true; empty.hidden = false; note.textContent = ''

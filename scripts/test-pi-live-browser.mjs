@@ -182,7 +182,7 @@ try {
   assert.equal(await inFrame(`return f.style.display==='none' && (${resumeVisible}) && d.getElementById('pi-live-resume').disabled`), true)
   const readsBeforeReturn = await inFrame("return p.calls.filter(c=>c.name==='pi-live.read').length")
   await inFrame("p.finishExecute();return true")
-  await until(() => inFrame("return !d.getElementById('plugin-receipt').hidden && d.getElementById('receipt-summary').textContent.includes('Visibility: shown')"))
+  await until(() => inFrame("return !d.getElementById('plugin-receipt').hidden && d.getElementById('receipt-summary').textContent.includes('fixture-terminal') && !d.getElementById('receipt-summary').textContent.includes('not verified')"))
   await inFrame("f.style.display='';return true")
   await until(liveButtonReady)
   assert.equal(await inFrame(`return (${resumeVisible}) && !d.getElementById('pi-live-resume').disabled`), true)

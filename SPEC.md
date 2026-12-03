@@ -165,7 +165,7 @@ The worker rechecks instance/seat identities, inspects at most 20 compact reques
 
 ## 10. Ordinary tests and CircleCI
 
-Ordinary core tests run locally with Node and Git for publication-policy fixtures; they do not require CircleCI. Orca test-kit panel/worker tests and real Orca smoke tests are separate paths.
+Ordinary core tests run locally with Node and Git for publication-policy fixtures; they do not require CircleCI. Orca test-kit worker tests and real Orca smoke tests are separate paths.
 
 CircleCI uses managed macOS ARM64 VMs with Xcode 26.4.1 / m4pro.medium. A pinned secret-scanning job must pass first; then run core jobs on Node 22.23.4 and 24.22.1 and live jobs on Node 22.23.4, 24.22.1, 26.13.0, 26.13.1, and the latest stable 26.x. Each Node version exercises the supported OpenRig pin and the exact stable version resolved from npm's `latest` tag. Each live job repeats its own core gate and verifies the pinned Orca DMG's checksum, signature, and version. No secret context or provider login is required.
 

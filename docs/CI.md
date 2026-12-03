@@ -8,7 +8,7 @@ Ordinary core tests use Node and Git for publication-policy fixtures, not Circle
 node --test test/*.test.mjs
 ```
 
-Panel/worker tests additionally use the installed Orca's own test kit:
+Worker tests additionally use the installed Orca's own test kit:
 
 ```sh
 orca plugin types . --json

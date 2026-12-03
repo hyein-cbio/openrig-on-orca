@@ -12,8 +12,6 @@
   <main class="studio">
     <details id="yaml-tools" class="yaml-tools" open><summary>Preview YAML declarations</summary>
     <header class="hero">
-      <div class="eyebrow"><span class="brand-mark" aria-hidden="true">↗</span> OPENRIG FOR ORCA <span class="privacy-pill">LOCAL · READ ONLY</span></div>
-      <h1>Your team, connected.</h1>
       <div class="toolbar">
         <label class="button primary" for="yaml-file">Open YAML <span aria-hidden="true">↗</span></label>
         <input id="yaml-file" type="file" accept=".yml,.yaml,text/yaml,application/yaml" aria-label="Choose RigSpec YAML">
@@ -26,34 +24,33 @@
       <div class="source-body">
         <label for="yaml-source" class="sr-only">RigSpec YAML source</label>
         <textarea id="yaml-source" spellcheck="false" maxlength="262144" placeholder="Paste a RigSpec with pods, members and edges…"></textarea>
-        <div class="source-footer"><small>256 KiB · 16 pods · 80 agents · 160 edges. No referenced files are opened.</small><button id="render" type="button" class="primary">Render diagram</button></div>
+        <div class="source-footer"><small>Limits: 256 KiB · 16 pods · 80 agents · 160 edges.</small><button id="render" type="button" class="primary">Render diagram</button></div>
       </div>
     </details>
     </details>
-    <div id="notice" role="status" aria-live="polite">Loading the local renderer…</div>
+    <div id="notice" role="status" aria-live="polite">Loading…</div>
     <div id="error" role="alert" hidden></div>
     <section id="topology-stage" class="workspace" aria-label="Declared topology">
       <section class="map-card">
-        <div class="map-heading"><div><span id="topology-eyebrow" class="eyebrow">DECLARED TOPOLOGY</span><h2 id="rig-name">Build & Review</h2></div><span id="topology-origin" class="declaration-badge">Not live status</span></div>
+        <div class="map-heading"><div><h2 id="rig-name">Build & Review</h2></div><span id="topology-origin" class="declaration-badge">Not live status</span></div>
         <div class="map-toolbar">
           <div class="counts"><span><b id="pod-count">—</b> <span id="pod-noun">pods</span></span><span><b id="agent-count">—</b> <span id="agent-noun">agents</span></span><span><b id="edge-count">—</b> edges</span></div>
-          <div class="view-tools"><label class="sr-only" for="direction">Layout direction</label><select id="direction"><option value="LR">Left to right</option><option value="TB">Top to bottom</option></select><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="fit" type="button" aria-pressed="true" title="Fit the complete displayed DAG">Fit</button></div>
+          <div class="view-tools"><label class="sr-only" for="direction">Layout direction</label><select id="direction"><option value="LR">Left to right</option><option value="TB">Top to bottom</option></select><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="fit" type="button" aria-pressed="true" title="Fit to view">Fit</button></div>
         </div>
         <nav class="topology-navigation" aria-label="Topology navigation"><button id="topology-main" type="button" hidden>← Back to main</button><button id="topology-back" type="button" hidden>← Previous hub</button><span id="topology-path">Main</span><span id="topology-direction" hidden>Top to bottom</span></nav>
         <p id="topology-view-summary" class="topology-view-summary" role="status" aria-live="polite"></p>
-        <div id="viewport" tabindex="0" aria-label="Topology diagram; scroll to pan, use the zoom controls to resize"><div id="diagram"></div><div id="empty" hidden>No diagram to display. Check the YAML and render again.</div></div>
+        <div id="viewport" tabindex="0" aria-label="Topology diagram; scroll to pan, use the zoom controls to resize"><div id="diagram"></div><div id="empty" hidden>No diagram to display.</div></div>
         <div class="map-footer"><span id="declaration-legend"><i class="solid-line"></i> delegates to <i class="dashed-line"></i> other relationship</span><span id="inventory-legend" hidden>Membership only · relationships not queried</span><button id="export" type="button" disabled>Save SVG</button><div id="svg-save-status" role="status"></div></div>
       </section>
       <aside class="inspector" aria-label="Selected agent details">
-        <span id="entity-details" class="eyebrow">AGENT DETAILS</span><h2 id="agent-name">Select an agent</h2><p id="agent-hint">Select a node in the diagram to inspect its declared settings.</p>
-        <dl><dt>Pod</dt><dd id="detail-pod">—</dd><dt>Role</dt><dd id="detail-role">—</dd><dt>Runtime</dt><dd id="detail-runtime">—</dd><dt>Model</dt><dd id="detail-model">—</dd><dt>Agent reference</dt><dd id="detail-reference">—</dd><dt>Status summary</dt><dd id="detail-lifecycle">—</dd><dt>Activity</dt><dd id="detail-activity">—</dd><dt>Attention flag</dt><dd id="detail-attention">—</dd></dl>
+        <span id="entity-details" class="eyebrow">AGENT DETAILS</span><h2 id="agent-name">Select an agent</h2><p id="agent-hint">Select a node to see its details.</p>
+        <dl><dt>Pod</dt><dd id="detail-pod">—</dd><dt>Role</dt><dd id="detail-role">—</dd><dt>Runtime</dt><dd id="detail-runtime">—</dd><dt>Model</dt><dd id="detail-model">—</dd><dt>Agent reference</dt><dd id="detail-reference">—</dd><dt>Status</dt><dd id="detail-lifecycle">—</dd><dt>Activity</dt><dd id="detail-activity">—</dd><dt>Attention</dt><dd id="detail-attention">—</dd></dl>
         <button id="topology-pi-live" type="button" hidden>Open Live Agent</button>
       </aside>
     </section>
     <ul id="warnings" aria-label="Projection notes"></ul>
-    <details class="source-card generated"><summary>Mermaid source</summary><label class="sr-only" for="mermaid-source">Generated Mermaid source</label><textarea id="mermaid-source" readonly spellcheck="false"></textarea></details>
     <div id="seat-report-tooltip" class="seat-report-tooltip" role="tooltip" hidden></div>
-    <noscript>This local visualizer requires JavaScript. No YAML was processed.</noscript>
+    <noscript>This visualizer requires JavaScript.</noscript>
   </main>
 </body>
 </html>

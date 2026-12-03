@@ -27,23 +27,23 @@
     "scripts/build-visualizer.mjs": "57d6137f7be2f4c3ad9473ebc60ee4a4a8198aad483676473ec930e70d3b0c4b",
     "scripts/visualizer-inputs.mjs": "a250ab90f108e80e0ecba5614b261e4635a057e00e4fc036da9613da19c064c0",
     "src/example-story.mjs": "a384d642674d6becf1df0a7054038fdb43c5d5c37ed669f224e1f06a161d5f2f",
-    "src/pi-live-controller.ts": "966710b0933ae6282260a3c471dbf605ed16d2a5c9902f57f63295fa972acf93",
-    "src/pi-live-view.ts": "247a77a8f90dddd000314a6bc135d3776df896f0789b05cc1593779fefdb5511",
+    "src/pi-live-controller.ts": "d8c5e46c493e3096957157cfcd50bb6ff69dd4c0e370c2d8a7a99d446d0cb854",
+    "src/pi-live-view.ts": "d43a3c11c7c25d7b565e499b92b4955ee8393cf095e6a5385adf6663d1abbb26",
     "src/pi-live.css": "30573a65bdff25e02e998c2d2af52b7b1e297a983013edb49329bfcd628f2116",
-    "src/plugin-client.mjs": "459dc3efd12d47482e52889a72df2043dc61351c591795e94ed3ff4dca058d5b",
-    "src/plugin-state.mjs": "83e31c7984f9dfa888e44a72973c9f20e159890f352d239420e6336d4ee1fec8",
-    "src/plugin.css": "925773dd464d26502704c8e1b5b8c481bfafa173016d7171da564ff06f0b9cb9",
-    "src/plugin.html": "2cb4a7e7ef1638a1601c3bff6e4c8ce22b6f50b415c79493f72130b9bb66dda6",
-    "src/pods.mjs": "0edc45a435123c4b9f75fe5aad682d6cdcb6772e9b5b317d833847f20c24f0c4",
+    "src/plugin-client.mjs": "69156d541314f49b4a4933bc64c9494c2e76a50ee28246ffafd72c3e836dbc64",
+    "src/plugin-state.mjs": "6fb2583260790ddecb0e0ecda9526ce7d7b3565f7328a2c316cc1c228802f563",
+    "src/plugin.css": "3a5c0dabaf768f30680fc0bc78ad4c8e90fdee9784fa9b881515b7a0cb0500ca",
+    "src/plugin.html": "064a25fe418f37fb88d04a2a962febb13463f9b6fb39df59f56118de1e23102f",
+    "src/pods.mjs": "1230d17db7d569aa2aaf9d4f700444b63f899f56a5dd354e2f17bb7a9ba3c96e",
     "src/refresh-loop.mjs": "061edd817b0b7e6377c07daf342b8cd5fdbaac0890e131977c6e429d06e12fb6",
     "src/report-preview.mjs": "e477a0598d0e2f7c3b8063edf5b831ab5501f7d0bd8f75978aa44e74700d5604",
     "src/seat-instructions.mjs": "02a2ffe828246f42bc08614f99f867ff48a42d21cbb9251577b66cbab889b31e",
     "src/seat-tasks.mjs": "763c0391ce8cb8d64347d3d99df08a3512cc71f597b5bf2b10448092a9b4a224",
-    "src/topology-client.mjs": "9e29cb38bea8a02de02370231e9a9932473c1d320ac2b6815826164a1074f545",
+    "src/topology-client.mjs": "1e2357bd67f7e3ec9fd80a8a361eaf476d1adb19edcbd3c9cadf23be603ae8ba",
     "src/topology-view.mjs": "ec3ee814fd047308b171ed882b9bb25cdeeb5be281e1f9ef794f21b6ed1e10dc",
-    "src/topology.css": "def7b65e9c48503446610ecde940fdb0befb3a06c4fd8c69bdfe0ad8908a3a8b",
-    "src/topology.html": "445139a15ed1e0f5414ce4a68a58bc41b6e481209aeff132c382d2eb1c39ab89",
-    "src/topology.mjs": "59ed695e49fd8ee68f6ba8ff66f9aae1884940112bf3c7f69776389b5c6cb9d6",
+    "src/topology.css": "e228abc4c99d188c775de0f18cfbbd02e867c96c5440a25c6303e520b1276027",
+    "src/topology.html": "38e5db906f559ffd487ae1e07020b53179583b2c7a0b18ac820946ac4bafceb0",
+    "src/topology.mjs": "17e61cd017c8158fa059c0db699142116e4403c3bef29e0e83b57990777f58cf",
     "src/user-report-projection.mjs": "8f8e96a6375a459ea7f19dbbbd4a5a8dc1761e94417561f658475d31aed821ed",
     "src/workspace-labels.mjs": "8328b2fbb4c79221bfdbcdbba524e2c2f53ca48974cf5b548edaa943658ef6ec",
     "vendor/babel-helpers/LICENSE": "4be9d87b56a306293223b490c0d0b245e9e94f39884147bf051a6c7b825aeb30",
@@ -61,15 +61,15 @@
     {
       "path": "app.mjs",
       "bytes": 203,
-      "sha256": "d283b5474a78d32d8aedc128500ee228d2b4afa41bd9363d6e648d2a9dfb7290"
+      "sha256": "5292a1dd007dacc89658cb47c3bde6e919a985376b16fe958d15f3f5fc5d7357"
     },
     {
-      "path": "chunk-J4TICXRA.mjs",
-      "bytes": 52876,
-      "sha256": "1d06e4dcbf651e99786f938252f458732e15b18dace5d90d3acb832cd8eab8e6"
+      "path": "chunk-2THDDLBP.mjs",
+      "bytes": 52023,
+      "sha256": "f8e8c2dc08bbfff1ed0b4fc6cb993dbe8ec17aedc1aea8fa2dc9d646c40b017e"
     },
     {
-      "path": "chunk-J4TICXRA.mjs.LEGAL.txt",
+      "path": "chunk-2THDDLBP.mjs.LEGAL.txt",
       "bytes": 1607,
       "sha256": "040606585d34f128f73d049cd4fbff32482a1c6f9171e2e88727da46529e487a"
     },
@@ -1230,18 +1230,18 @@
     },
     {
       "path": "plugin.html",
-      "bytes": 20838,
-      "sha256": "14334368069ea18eb748e9d9f5720fa4042bab4fc4ce4cb5579c71bf342e7b8d"
+      "bytes": 19038,
+      "sha256": "691d022818603fbb7fef4e7181c58e7275bff5223c826e5d29ad360914ff0d41"
     },
     {
       "path": "topology.mjs",
-      "bytes": 103575,
-      "sha256": "b5099a31db7d84649d4f8a652510de3804573ea46f201c88ff2d61fa1884fc74"
+      "bytes": 103454,
+      "sha256": "1cc5b77dbea8c0afc61d5e2f7711acabf461cec9ea630364fae73fbfaecaf132"
     },
     {
       "path": "workspace.mjs",
-      "bytes": 111753,
-      "sha256": "ef08a37baa0ad62716ae1f2b3993de48485019db32ca9508d54fb6ff00daff1c"
+      "bytes": 108628,
+      "sha256": "caaef1bc24c0328ff77c2c3f5980fdb24e8eda34245bc4b4617b7e3c06aea5f2"
     }
   ]
 }
