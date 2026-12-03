@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Opt-in Intel driver: the original sandbox remains byte-for-byte unchanged.
+// Intel hardware verification runs the shared sandbox and package with extra evidence checks.
 import { realpathSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,7 +21,6 @@ export function buildIntelHarness(original, root, argv = []) {
   driver = replaceOnce(driver, 'const exec = promisify(execFile)', 'const cancellation = createHarnessCancellation()\nconst execFile = cancellation.execFile\nconst exec = cancellation.execute')
   driver = replaceOnce(driver, 'const args = new Set(process.argv.slice(2))', `const args = new Set(${JSON.stringify(argv)})`)
   driver = replaceOnce(driver, "optionValue(process.argv.slice(2), '--output')", `optionValue(${JSON.stringify(argv)}, '--output')`)
-  driver = replaceOnce(driver, "import { stagePlugin } from './stage.mjs'", `import { stageIntelPlugin as stagePlugin } from ${JSON.stringify(pathToFileURL(path.join(root, 'scripts/stage-intel.mjs')).href)}`)
   driver = replaceOnce(driver, "import { tmpdir } from 'node:os'", "import { tmpdir, release, cpus } from 'node:os'")
   driver = replaceOnce(driver, 'const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)))', `const source = ${JSON.stringify(root)}`)
   driver = replaceOnce(driver, 'const report = { root, checks:', "const report = { root, host: { platform: process.platform, arch: process.arch, release: release(), cpu: cpus()[0]?.model }, checks:")

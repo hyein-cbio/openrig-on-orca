@@ -132,7 +132,7 @@ test('runner-owned staging is removed after success, partial staging and failed 
   }
   const source = await readFile(path.join(root, 'ci/intel/run-ci.mjs'), 'utf8')
   assert.match(source, /stagingDirectory = await mkdtemp/)
-  assert.ok(source.includes("['scripts/stage-intel.mjs', stagingDirectory]"))
+  assert.ok(source.includes("['scripts/stage.mjs', stagingDirectory]"))
   assert.ok(source.includes("['plugin', 'inspect', stagingDirectory, '--json']"))
   assert.match(source, /finally \{\n    await cleanupIntelStaging\(stagingDirectory, summary\)/)
 })

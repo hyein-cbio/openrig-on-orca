@@ -1,16 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { intelConfig, intelHost, isIntelMac } from '../src/intel/runtime.mjs'
-import { configFrom, discover, environment } from '../src/runtime.mjs'
+import { configFrom, discover } from '../src/runtime.mjs'
 import { buildPlan } from '../src/plans.mjs'
-import { stagePlugin } from '../scripts/stage.mjs'
-import { stageIntelPlugin } from '../scripts/stage-intel.mjs'
 import { buildIntelHarness, runIntelSandbox } from '../scripts/intel/sandbox.mjs'
 import { assertIntelReport } from '../scripts/intel/support.mjs'
 import { LIVE_CHECKS } from '../scripts/ci-support.mjs'
@@ -21,66 +18,12 @@ import { ensureIntelTmux } from '../ci/intel/ensure-tmux.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-test('shared Apple Silicon implementation, CI, manifest and tests match the reviewed shared-feature baseline', async () => {
+test('shared implementation, CI, manifest and tests match the reviewed shared-feature baseline', async () => {
   const baseline = JSON.parse(await readFile(path.join(root, 'test/fixtures/apple-silicon-baseline.json'), 'utf8'))
   assert.equal(Object.keys(baseline.files).length, 225)
   for (const [file, expected] of Object.entries(baseline.files)) {
-    assert.equal(hash(await readFile(path.join(root, file))), expected, file + ' must remain unchanged; Intel support belongs in additional files')
+    assert.equal(hash(await readFile(path.join(root, file))), expected, file + ' differs from the reviewed shared baseline')
   }
-})
-
-test('Intel path policy preserves explicit paths, adds MacPorts once, and is inert on every other host', () => {
-  const input = configFrom({ extraPath: '/chosen/bin' })
-  const intel = intelConfig(input, 'darwin', 'x64')
-  assert.equal(input.extraPath, '/chosen/bin')
-  assert.equal(intel.extraPath, '/chosen/bin:/opt/local/bin')
-  assert.deepEqual(intelConfig(intel, 'darwin', 'x64'), intel)
-  assert.ok(environment(intel, { PATH: '/usr/bin' }).PATH.includes('/opt/local/bin'))
-  for (const [platform, arch] of [['darwin', 'arm64'], ['linux', 'x64'], ['win32', 'x64']]) {
-    assert.equal(intelConfig(input, platform, arch), input)
-  }
-  assert.throws(() => intelConfig({ extraPath: 'relative' }, 'darwin', 'x64'), /absolute/)
-})
-
-test('Intel worker adapter reads config without mutating storage, environment or non-config records', async () => {
-  const stored = configFrom({ extraPath: '/user/bin' }), receipt = { terminalId: 'owned' }
-  const calls = []
-  const storage = { async get(key) { calls.push(['get', key]); return key === 'config.v1' ? stored : receipt },
-    async set(key, value) { assert.equal(this, storage); calls.push(['set', key, value]) } }
-  Object.freeze(storage)
-  const orca = Object.freeze({ storage, panels: {}, host: {} }), originalPath = process.env.PATH
-  const adapted = intelHost(orca, 'darwin', 'x64')
-  assert.deepEqual(calls, [])
-  assert.equal((await adapted.storage.get('config.v1')).extraPath, '/user/bin:/opt/local/bin')
-  assert.equal(await adapted.storage.get('terminal:owned'), receipt)
-  assert.equal(stored.extraPath, '/user/bin')
-  assert.equal(process.env.PATH, originalPath)
-  assert.equal(adapted.panels, orca.panels)
-  await adapted.storage.set('receipt', receipt)
-  assert.equal(calls.filter(c => c[0] === 'set').length, 1)
-  assert.equal(intelHost(orca, 'darwin', 'arm64'), orca)
-  assert.equal(intelHost(orca, 'linux', 'x64'), orca)
-})
-
-test('Intel staging selects an additional worker while keeping every original runtime file and grant intact', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'intel-stage-test-'))
-  try {
-    const original = path.join(directory, 'original'), intel = path.join(directory, 'intel')
-    await stagePlugin(original); await stageIntelPlugin(intel)
-    const a = JSON.parse(await readFile(path.join(original, 'orca-plugin.json'), 'utf8'))
-    const b = JSON.parse(await readFile(path.join(intel, 'orca-plugin.json'), 'utf8'))
-    assert.equal(a.main, 'src/worker.ts'); assert.equal(b.main, 'src/intel/worker.ts')
-    assert.deepEqual({ ...b, main: a.main }, a)
-    const baseline = JSON.parse(await readFile(path.join(root, 'test/fixtures/apple-silicon-baseline.json'), 'utf8'))
-    for (const file of Object.keys(baseline.files).filter(f => f.startsWith('src/'))) {
-      let bytes
-      try { bytes = await readFile(path.join(original, file)) }
-      catch (error) { if (error.code === 'ENOENT') continue; throw error } // Original staging excludes dev-only files.
-      assert.equal(hash(await readFile(path.join(intel, file))), hash(bytes), file)
-    }
-    assert.match(await readFile(path.join(intel, 'src/intel/worker.ts'), 'utf8'), /activateOriginal/)
-    await assert.rejects(stageIntelPlugin(intel), /must be empty/)
-  } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
 test('Intel installer has an independent pin and refuses ARM64 instead of changing the original installer', async () => {
@@ -140,15 +83,15 @@ test('Intel report strengthens only the additional validation path and rejects m
   }
 })
 
-test('Intel live driver reuses the immutable original harness, selects Intel staging and fails closed on drift', async () => {
+test('Intel live driver stages the same package as the shared harness and fails closed on drift', async () => {
   const original = await readFile(path.join(root, 'scripts/sandbox.mjs'), 'utf8')
   const driver = buildIntelHarness(original, root)
-  assert.match(driver, /stageIntelPlugin as stagePlugin/)
+  assert.match(driver, /import \{ stagePlugin \} from "file:[^"\n]*\/scripts\/stage\.mjs"/)
   assert.match(driver, /file:.*src\/runtime.mjs/)
   assert.match(driver, /report.runtime =/)
   assert.ok(driver.includes('split(/\\s/, 1)'))
   assert.equal(await readFile(path.join(root, 'scripts/sandbox.mjs'), 'utf8'), original)
-  assert.throws(() => buildIntelHarness(original.replace("import { stagePlugin } from './stage.mjs'", ''), root), /contract changed/)
+  assert.throws(() => buildIntelHarness(original.replace('const exec = promisify(execFile)', ''), root), /contract changed/)
   const directory = await mkdtemp(path.join(tmpdir(), 'intel-driver-check-'))
   try {
     const file = path.join(directory, 'driver.mjs'); await writeFile(file, driver)
@@ -156,39 +99,7 @@ test('Intel live driver reuses the immutable original harness, selects Intel sta
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
-test('Intel host detection, config defaults, tilde expansion and validation are strict on darwin/x64', () => {
-  assert.equal(isIntelMac('darwin', 'x64'), true)
-  for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'ia32'], ['linux', 'x64'], ['win32', 'x64']]) {
-    assert.equal(isIntelMac(platform, arch), false)
-  }
-  const fromUndefined = intelConfig(undefined, 'darwin', 'x64')
-  assert.equal(fromUndefined.extraPath, '/opt/local/bin')
-  assert.equal(fromUndefined.provider, 'none')
-  assert.equal(intelConfig(null, 'darwin', 'x64').extraPath, '/opt/local/bin')
-
-  const alreadyFirst = intelConfig({ extraPath: '/opt/local/bin:/custom/bin', daemonPort: '43900' }, 'darwin', 'x64')
-  assert.equal(alreadyFirst.extraPath, '/opt/local/bin:/custom/bin')
-  assert.equal(alreadyFirst.daemonPort, '43900')
-
-  const alreadyMiddle = intelConfig({ extraPath: '/first/bin:/opt/local/bin:/last/bin' }, 'darwin', 'x64')
-  assert.equal(alreadyMiddle.extraPath, '/first/bin:/opt/local/bin:/last/bin')
-
-  const tilde = intelConfig({ extraPath: '~/intel-tools:/usr/local/bin' }, 'darwin', 'x64')
-  assert.ok(!tilde.extraPath.includes('~'))
-  assert.ok(tilde.extraPath.endsWith(':/usr/local/bin:/opt/local/bin'))
-
-  for (const bad of [{ provider: 'invalid' }, { daemonPort: '99999' }, { unknownKey: '1' }]) {
-    assert.throws(() => intelConfig(bad, 'darwin', 'x64'), { code: 'invalid_config' })
-    assert.equal(intelConfig(bad, 'darwin', 'arm64'), bad)
-  }
-})
-
-test('Intel macOS resolves explicit, MacPorts and Intel Homebrew paths and shares the Node version policy', async t => {
-  const config = intelConfig({ extraPath: '/explicit/bin' }, 'darwin', 'x64')
-  const segments = environment(config, { HOME: '/Users/intel', PATH: '/usr/bin:/bin' }).PATH.split(path.delimiter)
-  assert.ok(segments.indexOf('/explicit/bin') < segments.indexOf('/opt/local/bin'))
-  assert.ok(segments.indexOf('/opt/local/bin') < segments.indexOf('/usr/local/bin'))
-
+test('shared Intel discovery preserves Node compatibility and reviewed Homebrew/MacPorts plans', async t => {
   const temp = await mkdtemp(path.join(tmpdir(), 'intel-discover-plan-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const macports = path.join(temp, 'opt-local-bin'), brewBin = path.join(temp, 'usr-local-bin')
@@ -196,19 +107,24 @@ test('Intel macOS resolves explicit, MacPorts and Intel Homebrew paths and share
   const nodeBin = path.join(macports, 'node'), portBin = path.join(macports, 'port'), sudoBin = path.join(macports, 'sudo')
   await Promise.all([nodeBin, portBin, sudoBin].map(file => writeFile(file, '#!/bin/sh\n', { mode: 0o700 })))
 
-  const discovered = await discover(intelConfig({ root: path.join(temp, 'data'), nodePath: nodeBin, extraPath: macports }, 'darwin', 'x64'), {
-    baseEnv: { HOME: temp, PATH: macports },
+  const config = configFrom({ root: path.join(temp, 'data'), nodePath: nodeBin, extraPath: macports })
+  const discovered = await discover(config, {
+    baseEnv: { HOME: temp, PATH: '/usr/bin:/bin' },
     platform: 'darwin',
     arch: 'x64',
-    execute: async (_file, args) => ({ ok: true, stdout: args[0] === '-p' ? JSON.stringify({ version: 'v24.22.1', electron: false }) : '' })
+    execute: async (_file, args, { env }) => {
+      assert.ok(env.PATH.split(path.delimiter).includes('/opt/local/bin'))
+      return { ok: true, stdout: args[0] === '-p' ? JSON.stringify({ version: 'v24.22.1', electron: false }) : '' }
+    }
   })
+  assert.equal(discovered.config.extraPath, macports)
   assert.equal(discovered.platform, 'darwin')
   assert.equal(discovered.arch, 'x64')
   assert.equal(discovered.tools.node, nodeBin)
   assert.equal(discovered.tools.port, portBin)
   assert.equal(discovered.nodes[0].compatible, true)
 
-  const arm64 = await discover(intelConfig({ root: path.join(temp, 'data'), nodePath: nodeBin }, 'darwin', 'arm64'), {
+  const arm64 = await discover(configFrom({ root: path.join(temp, 'data'), nodePath: nodeBin }), {
     baseEnv: { HOME: temp, PATH: macports },
     platform: 'darwin',
     arch: 'arm64',
@@ -221,56 +137,13 @@ test('Intel macOS resolves explicit, MacPorts and Intel Homebrew paths and share
   const portOnly = { ...discovered, tools: { ...discovered.tools, brew: null, port: portBin, sudo: sudoBin } }
   const portPlan = await buildPlan('install-tmux', discovered.config, portOnly, workspace, {}, { baseEnv: { HOME: temp, PATH: macports } })
   assert.match(portPlan.command, /port.*install.*tmux/)
+  assert.ok(portPlan.command.includes(':/opt/local/bin:'))
 
   const brew = path.join(brewBin, 'brew')
   await writeFile(brew, '#!/bin/sh\n', { mode: 0o700 })
   const withBrew = { ...discovered, tools: { ...discovered.tools, brew, port: portBin, sudo: sudoBin } }
   const brewPlan = await buildPlan('install-tmux', discovered.config, withBrew, workspace, {}, { baseEnv: { HOME: temp, PATH: brewBin } })
   assert.match(brewPlan.command, /brew.*install.*tmux/)
-})
-
-test('Intel host facade binds storage methods, handles fresh undefined config and forwards non-function properties', async () => {
-  const calls = []
-  const store = new Map()
-  const storage = Object.freeze({
-    namespace: 'openrig-test',
-    async get(key) { assert.equal(this, storage); calls.push(['get', key]); return store.get(key) },
-    async set(key, value) { assert.equal(this, storage); calls.push(['set', key, value]); store.set(key, value) },
-    async delete(key) { assert.equal(this, storage); calls.push(['delete', key]); return store.delete(key) },
-    async keys() { assert.equal(this, storage); calls.push(['keys']); return [...store.keys()] }
-  })
-  const orca = Object.freeze({ storage, panels: Object.freeze({ id: 'p' }), host: Object.freeze({ id: 'h' }) })
-  const adapted = intelHost(orca, 'darwin', 'x64')
-
-  assert.equal(adapted.storage.namespace, 'openrig-test')
-  assert.equal((await adapted.storage.get('config.v1')).extraPath, '/opt/local/bin')
-  assert.equal(await adapted.storage.get('missing-key'), undefined)
-  await adapted.storage.set('config.v1', { extraPath: '/chosen/bin' })
-  assert.equal(store.get('config.v1').extraPath, '/chosen/bin')
-  assert.equal((await adapted.storage.get('config.v1')).extraPath, '/chosen/bin:/opt/local/bin')
-  assert.deepEqual(await adapted.storage.keys(), ['config.v1'])
-  assert.equal(await adapted.storage.delete('config.v1'), true)
-  assert.deepEqual(await adapted.storage.keys(), [])
-})
-
-test('Intel staging ships only runtime Intel files, excludes tests and supports quoted CLI output', async t => {
-  const base = await mkdtemp(path.join(tmpdir(), 'intel stage cli '))
-  t.after(() => rm(base, { recursive: true, force: true }))
-  const dest = path.join(base, 'out dir')
-  await mkdir(dest)
-  const stdout = execFileSync(process.execPath, [path.join(root, 'scripts/stage-intel.mjs'), dest], { encoding: 'utf8' })
-  const info = JSON.parse(stdout)
-  assert.equal(info.path, dest)
-  assert.equal(info.target, 'darwin-x64')
-  assert.ok(info.inspect.includes(`'${dest}'`))
-  assert.ok(info.install.includes(`'${dest}'`))
-  assert.deepEqual((await readdir(path.join(dest, 'src', 'intel'))).sort(), ['runtime.mjs', 'worker.ts'])
-
-  const nonEmpty = path.join(base, 'non-empty')
-  await mkdir(nonEmpty)
-  await writeFile(path.join(nonEmpty, 'keep.txt'), 'preserve')
-  await assert.rejects(stageIntelPlugin(nonEmpty), /must be empty/)
-  assert.equal(await readFile(path.join(nonEmpty, 'keep.txt'), 'utf8'), 'preserve')
 })
 
 test('Intel tmux preflight handles missing PATH/HOME, MacPorts discovery, socket failures and CLI flag rejection', async () => {
@@ -355,10 +228,10 @@ test('Intel live driver embeds argv, rewrites all relative imports, detects dupl
     assert.ok(await readFile(fileURLToPath(match[1])), `Resolved import target should exist: ${match[1]}`)
   }
 
-  const duplicated = original + "\n// import { stagePlugin } from './stage.mjs'\n"
+  const duplicated = original + '\n// const exec = promisify(execFile)\n'
   assert.throws(() => buildIntelHarness(duplicated, root, argv), /contract changed/)
 
-  if (isIntelMac()) {
+  if (process.platform === 'darwin' && process.arch === 'x64') {
     await assert.rejects(runIntelSandbox([]), /requires --output and complete cleanup/)
     await assert.rejects(runIntelSandbox(['--output', '/tmp/intel-out', '--keep']), /requires --output and complete cleanup/)
   } else {

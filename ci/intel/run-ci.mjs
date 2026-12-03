@@ -99,7 +99,7 @@ export async function runIntelCi(argv) {
       const checked = JSON.parse(await step('plugin-check', cli, ['plugin', 'check', root, '--json']))
       if (!checked.ok || !checked.result.panels.every(p => !p.issues.length && !p.warnings.length)) throw new Error('Plugin panel check is incomplete or contains warnings')
       stagingDirectory = await mkdtemp(path.join(tmpdir(), 'openrig-intel-plugin-'))
-      await step('stage', process.execPath, ['scripts/stage-intel.mjs', stagingDirectory])
+      await step('stage', process.execPath, ['scripts/stage.mjs', stagingDirectory])
       await step('inspect', cli, ['plugin', 'inspect', stagingDirectory, '--json'])
       const output = path.join(artifacts, 'live')
       await rm(path.join(output, 'report.json'), { force: true }) // Never accept a previous run's cleanup receipt.

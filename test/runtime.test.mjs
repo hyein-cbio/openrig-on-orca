@@ -41,6 +41,26 @@ test('instance environment removes parent identities but preserves ordinary cred
   assert.equal(isolated.CLAUDE_CONFIG_DIR, undefined)
 })
 
+test('shared child environments preserve Intel MacPorts precedence without changing saved paths', () => {
+  const originalPath = process.env.PATH
+  const intel = { platform: 'darwin', arch: 'x64' }, base = { HOME: '/person', PATH: '/inherited/bin:/usr/bin' }
+  const config = Object.freeze(configFrom({ nodePath: '/node/bin/node', tmuxPath: '/tmux/bin/tmux', extraPath: '/custom/bin' }))
+  const parts = environment(config, base, intel).PATH.split(path.delimiter)
+  assert.deepEqual(parts.slice(0, 2), ['/node/bin', '/tmux/bin'])
+  assert.deepEqual(parts.slice(4, 8), ['/custom/bin', '/opt/local/bin', '/inherited/bin', '/usr/bin'])
+  assert.equal(config.extraPath, '/custom/bin')
+  assert.equal(base.PATH, '/inherited/bin:/usr/bin')
+  assert.equal(process.env.PATH, originalPath)
+
+  const explicit = environment(configFrom({ extraPath: '/first:/opt/local/bin:/last' }), base, intel).PATH.split(path.delimiter)
+  assert.equal(explicit.filter(dir => dir === '/opt/local/bin').length, 1)
+  assert.deepEqual(explicit.slice(2, 5), ['/first', '/opt/local/bin', '/last'])
+  for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'ia32'], ['linux', 'x64']]) {
+    assert.ok(!environment(config, base, { platform, arch }).PATH.split(path.delimiter).includes('/opt/local/bin'))
+  }
+  assert.ok(environment(configFrom({ extraPath: '/opt/local/bin' }), base, { platform: 'darwin', arch: 'arm64' }).PATH.split(path.delimiter).includes('/opt/local/bin'))
+})
+
 test('shell quoting preserves hostile-looking arguments literally', async () => {
   const value = "spaces ' quote; $(printf injected) \`whoami\`"
   const result = await run('/bin/sh', ['-c', "printf '%s' " + quote(value)])

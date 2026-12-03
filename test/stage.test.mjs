@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm, writeFile, readFile, mkdir } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { stagePlugin, verifyVisualizerSources, shipDocumentationPath } from '../scripts/stage.mjs'
 import { visualizerInputs } from '../scripts/visualizer-inputs.mjs'
 
@@ -19,11 +20,17 @@ test('shipping stage allowlists runtime files and excludes development/local sta
     assert.equal(await readFile(path.join(destination, 'LICENSE'), 'utf8'), license)
     assert.match(license, /^MIT License/); assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/); assert.match(license, /IN NO EVENT SHALL THE/)
     assert.equal(await readFile(path.join(destination, 'SECURITY.md'), 'utf8'), await readFile(new URL('../SECURITY.md', import.meta.url), 'utf8'))
-    assert.equal(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).license, 'MIT')
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+    assert.equal(pkg.license, 'MIT')
     assert.equal(JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8')).packages[''].license, 'MIT')
     assert.equal(shipDocumentationPath(path.join('pi-html', 'private', 'report.html')), false)
     assert.equal(shipDocumentationPath(path.join('notes', 'pi-html', 'snapshot.jsonl')), false)
     assert.equal(shipDocumentationPath(path.join('images', 'openrig-dashboard.png')), true)
+    assert.equal(manifest.manifestVersion, 2)
+    assert.equal(manifest.version, pkg.version)
+    assert.equal(manifest.license, 'MIT')
+    assert.equal(manifest.repository, 'https://github.com/hyein-cbio/openrig-on-orca')
+    assert.equal(manifest.publisher, undefined)
     assert.equal(manifest.main, 'src/worker.ts')
     assert.equal(manifest.contributes.panels.length, 1)
     assert.equal(manifest.contributes.panels[0].id, 'openrig')
@@ -76,6 +83,16 @@ test('plugin preparation rejects stale viewer sources and unexpected source path
     await assert.rejects(verifyVisualizerSources({ inputs }, directory), /source changed/)
     await assert.rejects(verifyVisualizerSources({ inputs: { ...inputs, '../private.yaml': 'not-read' } }, directory), /Unrecognized/)
   } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('the single staging command quotes paths for inspect and install', async t => {
+  const base = await mkdtemp(path.join(tmpdir(), 'openrig stage cli '))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const destination = path.join(base, 'out dir')
+  const { path: staged, inspect, install } = JSON.parse(execFileSync(process.execPath, ['scripts/stage.mjs', destination], { encoding: 'utf8' }))
+  assert.equal(staged, destination)
+  assert.equal(inspect, `orca plugin inspect '${destination}' --json`)
+  assert.equal(install, `orca plugin install '${destination}' --json`)
 })
 
 test('staging never overwrites an existing destination', async () => {

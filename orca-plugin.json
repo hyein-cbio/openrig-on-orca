@@ -3,7 +3,13 @@
   "id": "openrig-for-orca",
   "name": "OpenRig for Orca",
   "version": "0.1.0",
-  "description": "A tmux-backed OpenRig team, viewed and prepared inside Orca. No separate terminal workspace required.",
+  "description": "Inspect tmux-backed OpenRig agent fleets, follow live sessions, and review team operations from an Orca sidebar.",
+  "author": {
+    "name": "Hyein Cho",
+    "url": "https://github.com/hyein-cbio"
+  },
+  "repository": "https://github.com/hyein-cbio/openrig-on-orca",
+  "license": "MIT",
   "engines": {
     "orca": ">=1.4.248"
   },

@@ -48,11 +48,13 @@ export const shellCommand = (file, args = []) => [file, ...args].map(quote).join
 
 export const instanceDirectory = config => config.instanceHome || path.join(config.root, 'instance')
 
-export function environment(config, base = process.env) {
+export function environment(config, base = process.env, { platform = process.platform, arch = process.arch } = {}) {
   const home = config.homePath || base.HOME || homedir()
+  // Preserve Intel MacPorts discovery without writing a platform default into plugin storage.
+  const macports = platform === 'darwin' && arch === 'x64' && !config.extraPath?.split(path.delimiter).includes('/opt/local/bin') ? '/opt/local/bin' : ''
   const bins = [config.nodePath && path.dirname(config.nodePath), config.tmuxPath && path.dirname(config.tmuxPath),
     config.npmPath && path.dirname(config.npmPath), path.join(config.root, 'runtime', 'node_modules', '.bin'),
-    path.join(config.root, 'providers', 'node_modules', '.bin'), config.extraPath, base.PATH,
+    path.join(config.root, 'providers', 'node_modules', '.bin'), config.extraPath, macports, base.PATH,
     path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
   const env = { ...base, HOME: home, OPENRIG_HOME: instanceDirectory(config), PATH: bins.filter(Boolean).join(path.delimiter) }
   // Never inherit another seat's identity, instance endpoint, or tmux client context.
@@ -104,7 +106,8 @@ export function nodeSupported(version) {
 
 export async function discover(config, { baseEnv = process.env, execute = run, platform = process.platform, arch = process.arch, checkProviders = true } = {}) {
   if (!['darwin', 'linux'].includes(platform)) throw fail('unsupported_platform', 'Use macOS or Linux; native Windows is not supported')
-  let env = environment(config, baseEnv)
+  const host = { platform, arch }
+  let env = environment(config, baseEnv, host)
   const names = ['node', 'npm', 'rig', 'tmux', 'claude', 'codex', 'brew', 'port', 'curl', 'jq', 'git', 'gh', 'docker', 'op', 'sudo', 'apt-get', 'dnf', 'yum', 'pacman', 'zypper', 'apk']
   const tools = Object.fromEntries(await Promise.all(names.map(async name => [name, await findExecutable(name, env, config[`${name}Path`] || '')])))
   const candidates = config.nodePath ? [tools.node] : [
@@ -123,7 +126,7 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
   const selected = nodes.find(n => n.compatible)
   tools.node = selected?.path || null
   if (selected) {
-    env = environment({ ...config, nodePath: selected.path }, baseEnv)
+    env = environment({ ...config, nodePath: selected.path }, baseEnv, host)
     // Re-resolve npm from the selected Node's PATH, rather than mixing nvm installs.
     tools.npm = await findExecutable('npm', env, config.npmPath)
   }
@@ -195,7 +198,7 @@ async function verifySqlite(rig, node, env, execute) {
 }
 
 export function commandEnvironment(config, snapshot, base = process.env) {
-  const env = environment({ ...config, nodePath: snapshot.tools.node || config.nodePath, tmuxPath: snapshot.tools.tmux || config.tmuxPath }, base)
+  const env = environment({ ...config, nodePath: snapshot.tools.node || config.nodePath, tmuxPath: snapshot.tools.tmux || config.tmuxPath }, base, snapshot)
   const assignments = ['HOME', 'OPENRIG_HOME', 'OPENRIG_PORT', 'OPENRIG_HOST', 'OPENRIG_BIND_HOST', 'OPENRIG_URL', 'OPENRIG_HOST_SELECTED', 'PATH', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR'].filter(k => env[k]).map(k => `${k}=${quote(env[k])}`)
   // Explicitly remove inherited identities/endpoints in the receiving Orca shell, too.
   const cleared = [...new Set([

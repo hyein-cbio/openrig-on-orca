@@ -26,13 +26,19 @@ OpenRig daemon + team / seat
 - **Optional:** Homebrew, nvm, curl, jq, git, gh, and Docker. Individual features or projects may need them, but they are not universal installation gates.
 - Managed OpenRig installation is pinned to **`0.7.13`**. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon. OpenRig and its native SQLite binding must still pass verification with the selected Node.
 
-## Additional Intel Mac entry
+## Install in Orca
 
-The original Apple Silicon implementation and default installation/CI paths remain unchanged. Intel support is an **opt-in additive package**: run `node scripts/stage-intel.mjs` and inspect/install the printed directory. Only that output manifest selects the additional Intel worker; loading this repository root still uses the original worker.
+Intel and Apple Silicon use the same plugin and installation path. On Intel, use native x64 Orca and Node; the plugin checks for OpenRig, tmux and a working SQLite binding. See [Intel Mac setup and verification](docs/INTEL-MAC.md).
 
-See [Intel installation, preservation contract and verification boundaries](docs/INTEL-MAC.md). Intel-only validation uses `node ci/intel/run-ci.mjs`; it does not replace the existing ARM64 runner. The additional [manual GitHub CI](docs/INTEL-CI.md) targets `intel-mac-lab` and fails with bounded cancellation if the lab does not accept work.
+Once a release is listed, find it in the [Orca plugin directory](https://orca.dev/plugins/hyein-cbio/openrig-on-orca), or install the version directly from Git:
 
-## Load into Orca
+```sh
+orca plugin install hyein-cbio/openrig-on-orca@v0.1.0 --json
+```
+
+For a clone without a published tag, load it from the checkout as shown below. Maintainers can follow the [release checklist](docs/RELEASING.md).
+
+### Load a local checkout
 
 On the host running Orca:
 

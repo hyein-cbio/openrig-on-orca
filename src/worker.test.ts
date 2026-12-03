@@ -53,6 +53,32 @@ test('unknown config does not write state or perform setup', async () => {
   await worker.deactivate()
 })
 
+test('environment scans keep execution defaults out of saved config and preserve example records', async () => {
+  const f = await daemonFixture()
+  const example = {
+    id: 'abcdef012345', kind: 'demo', rigName: 'orca-example-demo-abcdef012345',
+    directory: path.join(f.root, 'examples/abcdef012345'), specPath: path.join(f.root, 'examples/abcdef012345/rig.yaml'), configRoot: f.root
+  }
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false } }, storage: {
+    'config.v1': f.config, 'example:abcdef012345': example,
+    'example:fedcba543210': { ...example, id: 'fedcba543210', configRoot: '/another/root' }, 'other:key': { ignored: true }
+  } })
+  const worker = await mountWorker(workerModule, { host })
+  try {
+    assert.equal((await worker.request('environment.scan')).config.extraPath, '')
+    assert.equal(host.callsOf('storage.set').length, 0)
+    for (const extraPath of [f.root, '']) {
+      const state = await worker.request('config.save', { ...f.config, extraPath })
+      assert.equal(state.config.extraPath, extraPath)
+      assert.equal((host.data().storage['config.v1'] as { extraPath: string }).extraPath, extraPath)
+    }
+    assert.equal((await worker.request('environment.scan')).config.extraPath, '')
+    assert.deepEqual((await worker.request('examples.list')).examples, [example])
+    assert.equal(host.callsOf('storage.set').length, 2)
+    assert.equal(host.callsOf('terminal.create').length, 0)
+  } finally { await worker.deactivate(); await rm(f.root, { recursive: true, force: true }) }
+})
+
 test('recovery rejects unowned terminal handles before any CLI or terminal creation', async () => {
   const host = mockHost()
   const worker = await mountWorker(workerModule, { host })

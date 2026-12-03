@@ -61,7 +61,7 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
   let command, title, source, example, launchReview, instruction, seatLaunch, queueTask, consoleRuntime, writes = [], warnings = []
   const root = config.root
   if (['install-rig', 'install-claude', 'install-codex'].includes(action) && snapshot.tools.op && config.npmPath) {
-    const selectedEnv = environment({ ...config, nodePath: snapshot.tools.node }, options.baseEnv)
+    const selectedEnv = environment({ ...config, nodePath: snapshot.tools.node }, options.baseEnv, snapshot)
     const actual = await findExecutable('npm', selectedEnv)
     if (!actual || await realpath(actual) !== await realpath(config.npmPath)) {
       throw fail('npm_override_conflict', '1Password runs npm by command name. Choose the npm that resolves on the selected Node PATH, or clear the npm override; no different npm was run.')
