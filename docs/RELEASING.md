@@ -2,7 +2,7 @@
 
 The first Community release is **`v0.1.0`**, matching `version` in the root `orca-plugin.json`. Orca installs the tagged repository root, using the same `src/worker.ts` on Intel and Apple Silicon. No npm package or platform-specific plugin artifact is required.
 
-1. Review the exact release commit. Run `npm run security:history`, `npm test`, `npm run typecheck`, and `orca plugin validate . --json`, `orca plugin check . --json`, and `orca plugin test . --json`. Verify the shared package on macOS ARM64 and [native Intel](INTEL-CI.md) before claiming support for both in the listing.
+1. Review the exact release commit. Run `npm audit --audit-level=moderate`, `npm run security:history`, `npm test`, `npm run typecheck`, `orca plugin validate . --json`, `orca plugin check . --json`, and `orca plugin test . --json`. If browser dependencies or inputs changed, rebuild the visualizer and verify the generated assets before tagging. Verify the shared package on macOS ARM64 and [native Intel](INTEL-CI.md) before claiming support for both in the listing.
 2. Merge and push the release commit to the public [GitHub repository](https://github.com/hyein-cbio/openrig-on-orca). The root MIT license and format 2 manifest are already in the repository. Orca derives the publisher from the repository owner; no manifest `publisher` is needed.
 3. Set the GitHub discovery topic `orca-plugin` in addition to the descriptive topics `agent-fleet`, `orchestration`, and `openrig`. Tag the reviewed release commit and push only that tag. From a checkout where `HEAD` is the reviewed and pushed commit:
 

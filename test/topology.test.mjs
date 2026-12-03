@@ -101,6 +101,10 @@ test('generated assets are pinned, current, licensed, integrity-listed and stand
     assert.equal(bytes.length, file.bytes); assert.equal(hash(bytes), file.sha256)
   }
   assert.ok(assets.files.some(file => file.path === 'licenses/mermaid@12.3.0/LICENSE'))
+  assert.ok(assets.files.some(file => file.path === 'mermaid/mermaid.esm.min.mjs'))
+  assert.ok(!assets.files.some(file => file.path.startsWith('mermaid/chunks/mermaid.esm.min/')), 'Do not redistribute Mermaid’s prebuilt sanitizer')
+  const purifyNotices = assets.files.filter(file => /^licenses\/dompurify@[^/]+\/LICENSE$/.test(file.path))
+  assert.deepEqual(purifyNotices.map(file => file.path), [`licenses/dompurify@${pkg.devDependencies.dompurify}/LICENSE`])
   assert.ok(assets.files.some(file => file.path === 'licenses/packages.json'))
   assert.ok(assets.files.reduce((sum, file) => sum + file.bytes, 0) < 10 * 1024 * 1024)
   const client = await readFile(path.join(root, 'src', 'topology-client.mjs'), 'utf8')
