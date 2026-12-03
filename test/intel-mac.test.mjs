@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { configFrom, discover } from '../src/runtime.mjs'
+import { runInNewContext } from 'node:vm'
+import { OPENRIG_VERSION, configFrom, discover } from '../src/runtime.mjs'
 import { buildPlan } from '../src/plans.mjs'
 import { buildIntelHarness, runIntelSandbox } from '../scripts/intel/sandbox.mjs'
 import { assertIntelReport } from '../scripts/intel/support.mjs'
@@ -89,7 +90,6 @@ test('Intel live driver stages the same package as the shared harness and fails 
   assert.match(driver, /import \{ stagePlugin \} from "file:[^"\n]*\/scripts\/stage\.mjs"/)
   assert.match(driver, /file:.*src\/runtime.mjs/)
   assert.match(driver, /report.runtime =/)
-  assert.ok(driver.includes('split(/\\s/, 1)'))
   assert.equal(await readFile(path.join(root, 'scripts/sandbox.mjs'), 'utf8'), original)
   assert.throws(() => buildIntelHarness(original.replace('const exec = promisify(execFile)', ''), root), /contract changed/)
   const directory = await mkdtemp(path.join(tmpdir(), 'intel-driver-check-'))
@@ -97,6 +97,31 @@ test('Intel live driver stages the same package as the shared harness and fails 
     const file = path.join(directory, 'driver.mjs'); await writeFile(file, driver)
     execFileSync(process.execPath, ['--check', file])
   } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('Intel evidence preserves the normalized OpenRig version used by the frozen-launch guard', async () => {
+  const original = await readFile(path.join(root, 'scripts/sandbox.mjs'), 'utf8')
+  const driver = buildIntelHarness(original, root)
+  const start = driver.indexOf('  report.versions.selectedNode =')
+  const end = driver.indexOf('  const workspace = state.workspaces.find', start)
+  const guard = driver.match(/^  const supportsFrozenLaunch = .*$/m)?.[0]
+  assert.ok(start >= 0 && end > start && guard, 'Expected version checks in the generated harness')
+  // Run the actual generated evidence and guard with inert stand-ins, not an Orca install.
+  const verify = runInNewContext(`(async rigVersion => {
+    const snapshot = { rigVersion, platform: 'darwin', arch: 'x64', sqlite: { status: 'ready' },
+      tools: { rig: '/fixture/rig', node: '/fixture/node' }, ready: false, stage: 'installed-agent-deferred', tmuxVersion: 'tmux 3.8' }
+    const state = { snapshot }, report = { versions: {} }, selectedNode = { version: 'v22.23.4', path: snapshot.tools.node }
+    const config = {}, env = {}, install = true
+    const rigInvocation = () => ({}), environment = () => ({}), invoke = async () => ({ stdout: 'x64' }), check = () => {}
+    let rig, rigEnv
+${driver.slice(start, end)}
+${guard}
+    return { openrig: report.versions.openrig, supportsFrozenLaunch }
+  })`, { assert, OPENRIG_VERSION })
+  const result = await verify(`${OPENRIG_VERSION} (b69cc929)`)
+  assert.equal(result.openrig, OPENRIG_VERSION)
+  assert.equal(result.supportsFrozenLaunch, true)
+  await assert.rejects(verify('999.0.0 (different)'), /must use the supported OpenRig pin/)
 })
 
 test('shared Intel discovery preserves Node compatibility and reviewed Homebrew/MacPorts plans', async t => {

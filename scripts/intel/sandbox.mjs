@@ -24,11 +24,11 @@ export function buildIntelHarness(original, root, argv = []) {
   driver = replaceOnce(driver, "import { tmpdir } from 'node:os'", "import { tmpdir, release, cpus } from 'node:os'")
   driver = replaceOnce(driver, 'const source = path.dirname(path.dirname(fileURLToPath(import.meta.url)))', `const source = ${JSON.stringify(root)}`)
   driver = replaceOnce(driver, 'const report = { root, checks:', "const report = { root, host: { platform: process.platform, arch: process.arch, release: release(), cpu: cpus()[0]?.model }, checks:")
-  driver = replaceOnce(driver, "  check('runtime-verified',", `  report.versions.openrig = state.snapshot.rigVersion
-  report.versions.tmux = state.snapshot.tmuxVersion
+  // Keep the shared harness's normalized version; its later frozen-launch guard uses exact equality.
+  driver = replaceOnce(driver, "  check('runtime-verified',", `  report.versions.tmux = state.snapshot.tmuxVersion
   report.runtime = { worker: { platform: state.snapshot.platform, arch: state.snapshot.arch },
     nodeArch: (await invoke(state.snapshot.tools.node, ['-p', 'process.arch'], { env: rigEnv })).stdout.trim(), sqlite: state.snapshot.sqlite.status }
-  assert.equal(report.versions.openrig.split(/\\s/, 1)[0], OPENRIG_VERSION)
+  assert.equal(report.versions.openrig, OPENRIG_VERSION)
   assert.equal(report.runtime.nodeArch, 'x64')
   assert.equal(report.runtime.worker.arch, 'x64')
   check('runtime-verified',`)
