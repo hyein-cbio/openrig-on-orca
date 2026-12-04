@@ -182,7 +182,7 @@ New pod maps and previously unvisited hub subdiagrams default to **Fit**, using 
 
 ### Renderer and optional declared-YAML preview
 
-The dependency-backed renderer uses pinned **Mermaid 12.3.0**, **yaml 2.9.1** and **DOMPurify 3.4.18**. Generated strict-mode Dagre flowcharts receive an additional SVG sanitization pass. Local prebuilt split ESM assets, integrity/source hashes and third-party notices ship in `src/visualizer/`; rendering needs no npm installation, CDN or online converter. The dashboard never auto-loads a sample or YAML declaration in place of native inventory.
+The dependency-backed renderer uses pinned **Mermaid 12.3.0**, **yaml 2.9.1** and **DOMPurify 3.5.1**. Generated strict-mode Dagre flowcharts receive an additional SVG sanitization pass. Local prebuilt split ESM assets, integrity/source hashes and third-party notices ship in `src/visualizer/`; rendering needs no npm installation, CDN or online converter. The dashboard never auto-loads a sample or YAML declaration in place of native inventory.
 
 **Optional YAML declaration preview** in the Dashboard is collapsed by default. Explicitly open it to load/paste YAML or a labelled example. Entering that mode invalidates a pending review and locks pod operations/views; **Return to selected pod inventory** restores the native snapshot without changing the selected pod or executing anything. YAML drafts remain in memory across navigation.
 
