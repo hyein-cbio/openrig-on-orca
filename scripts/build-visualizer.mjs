@@ -22,9 +22,23 @@ export async function buildVisualizer() {
     const mermaidCore = 'node_modules/mermaid/dist/mermaid.core.mjs'
     const entryPoints = { app: 'src/topology-client.mjs', topology: 'src/topology.mjs', workspace: 'src/plugin-client.mjs', 'mermaid/mermaid.esm.min': mermaidCore }
     const siblingModules = ['./topology.mjs', './mermaid/mermaid.esm.min.mjs']
-    const viewer = await build({ absWorkingDir: root, metafile: true, entryPoints, bundle: true, splitting: true, platform: 'browser', format: 'esm', target: 'es2022', minify: true, charset: 'ascii', legalComments: 'linked', outdir: temporary, outExtension: { '.js': '.mjs' }, external: siblingModules })
+    // The panel generates Dagre flowcharts; keep the other Mermaid loaders intact.
+    // Fail the build when a Mermaid update changes the pinned loader registry.
+    let removedElkLoader = false
+    const omitElk = { name: 'omit-unused-mermaid-elk', setup(builder) {
+      builder.onLoad({ filter: /[\\/]mermaid[\\/]dist[\\/]chunks[\\/]mermaid\.core[\\/]chunk-CFHHFPVC\.mjs$/ }, async ({ path: file }) => {
+        const source = await readFile(file, 'utf8')
+        const registration = /,\r?\n      \.\.\.elkLayoutLoaders\(\)(?=\r?\n    \] : \[\])/
+        const loader = /^var elkLayoutLoaders = [\s\S]+?^\}, "elkLayoutLoaders"\);\r?\n/m
+        if (!loader.test(source) || !registration.test(source)) throw new Error('Pinned Mermaid ELK registration changed')
+        removedElkLoader = true
+        return { contents: source.replace(registration, '').replace(loader, ''), loader: 'js', resolveDir: path.dirname(file) }
+      })
+    } }
+    const viewer = await build({ absWorkingDir: root, metafile: true, entryPoints, bundle: true, splitting: true, platform: 'browser', format: 'esm', target: 'es2022', minify: true, charset: 'utf8', legalComments: 'linked', outdir: temporary, outExtension: { '.js': '.mjs' }, external: siblingModules, plugins: [omitElk] })
     if (Object.values(viewer.metafile.outputs).some(file => file.imports.some(item => item.external && !siblingModules.includes(item.path)))) throw new Error('Browser bundle has an unexpected external import')
     const bundledInputs = Object.keys(viewer.metafile.inputs)
+    if (!removedElkLoader || Object.keys(viewer.metafile.outputs).some(file => /(?:^|\/)elk-[^/]+\.mjs$/.test(file)) || bundledInputs.some(file => /(?:^|\/)elkjs\//.test(file))) throw new Error('ELK must not be bundled')
     const purify = bundledInputs.filter(file => /(?:^|\/)node_modules\/dompurify\//.test(file))
     if (purify.length !== 1 || !purify[0].startsWith('node_modules/dompurify/') || !bundledInputs.includes(mermaidCore)) {
       throw new Error('Mermaid and the viewer must bundle the same pinned DOMPurify module')
@@ -84,7 +98,7 @@ export async function buildVisualizer() {
     }
     packages.sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`, 'en'))
     await writeFile(path.join(temporary, 'licenses', 'packages.json'), JSON.stringify(packages, null, 2) + '\n')
-    await writeFile(path.join(temporary, 'licenses', 'README.md'), '# Third-party notices\n\nThe bundled Mermaid core, YAML, DOMPurify, Marked and pi-esp view are redistributed under their upstream licenses. License and notice files for their production dependency closure are included here (some packages are metadata/type-only and not executed). See packages.json for exact versions, license declarations, distribution links and source repositories, including the EPL-2.0 ELK source repository. See pi-esp@0.1.0/SOURCE.md for the browser renderer and orca-native-chat@1.4.263/SOURCE.md for the adapted prompt layout. The Orca chat runtime is not bundled. Source maps, fonts and native build tools are not shipped.\n')
+    await writeFile(path.join(temporary, 'licenses', 'README.md'), '# Third-party notices\n\nThe bundled Mermaid core, YAML, DOMPurify, Marked and pi-esp view are redistributed under their upstream licenses. License and notice files for their production dependency closure are included here (some packages are metadata/type-only and not executed). See packages.json for exact versions, license declarations, distribution links and source repositories, including the EPL-2.0 ELK source repository. See pi-esp@0.1.0/SOURCE.md for the browser renderer and orca-native-chat@1.4.263/SOURCE.md for the adapted prompt layout. The Orca chat runtime is not bundled. The topology uses Dagre; the optional ELK runtime is not shipped. Source maps, fonts and native build tools are not shipped.\n')
     const files = []
     async function inventory(directory) {
       for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {

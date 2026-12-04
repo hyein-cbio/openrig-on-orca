@@ -2,7 +2,7 @@
 
 **tmux-backed OpenRig, Orca-fronted UI.** An Orca plugin that works without a preinstalled OpenRig. OpenRig retains ownership of team execution and seat lifecycles; Orca provides setup guidance, team TUI terminals, and read-only agent timelines.
 
-> Early release `0.1.0`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
+> Early release `0.1.1`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
 
 ## License and trust
 
@@ -33,7 +33,7 @@ Intel and Apple Silicon use the same plugin and installation path. On Intel, use
 Once a release is listed, find it in the [Orca plugin directory](https://orca.dev/plugins/hyein-cbio/openrig-on-orca), or install the version directly from Git:
 
 ```sh
-orca plugin install hyein-cbio/openrig-on-orca@v0.1.0 --json
+orca plugin install hyein-cbio/openrig-on-orca@v0.1.1 --json
 ```
 
 For a clone without a published tag, load it from the checkout as shown below. Maintainers can follow the [release checklist](docs/RELEASING.md).
@@ -182,7 +182,7 @@ New pod maps and previously unvisited hub subdiagrams default to **Fit**, using 
 
 ### Renderer and optional declared-YAML preview
 
-The dependency-backed renderer uses pinned **Mermaid 12.3.0**, **yaml 2.9.1** and **DOMPurify 3.5.1**. Generated strict-mode Dagre flowcharts receive an additional SVG sanitization pass. Local prebuilt split ESM assets, integrity/source hashes and third-party notices ship in `src/visualizer/`; rendering needs no npm installation, CDN or online converter. The dashboard never auto-loads a sample or YAML declaration in place of native inventory.
+The dependency-backed renderer uses pinned **Mermaid 12.3.0**, **yaml 2.9.1** and **DOMPurify 3.5.1**. Generated strict-mode Dagre flowcharts receive an additional SVG sanitization pass. The bundled Mermaid build omits the unused ELK layout engine. Local prebuilt UTF-8 ESM assets, integrity/source hashes and third-party notices ship in `src/visualizer/`; rendering needs no npm installation, CDN or online converter. The dashboard never auto-loads a sample or YAML declaration in place of native inventory.
 
 **Optional YAML declaration preview** in the Dashboard is collapsed by default. Explicitly open it to load/paste YAML or a labelled example. Entering that mode invalidates a pending review and locks pod operations/views; **Return to selected pod inventory** restores the native snapshot without changing the selected pod or executing anything. YAML drafts remain in memory across navigation.
 

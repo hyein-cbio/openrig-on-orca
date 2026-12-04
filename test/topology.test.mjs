@@ -102,6 +102,8 @@ test('generated assets are pinned, current, licensed, integrity-listed and stand
   }
   assert.ok(assets.files.some(file => file.path === 'licenses/mermaid@12.3.0/LICENSE'))
   assert.ok(assets.files.some(file => file.path === 'mermaid/mermaid.esm.min.mjs'))
+  assert.ok(assets.files.some(file => /^dagre-.*\.mjs$/.test(file.path)), 'The topology must ship its local Dagre renderer')
+  assert.ok(!assets.files.some(file => /(?:^|\/)elk-[^/]+\.mjs$/.test(file.path)), 'Do not ship the unused ELK runtime')
   assert.ok(!assets.files.some(file => file.path.startsWith('mermaid/chunks/mermaid.esm.min/')), 'Do not redistribute Mermaid’s prebuilt sanitizer')
   const purifyNotices = assets.files.filter(file => /^licenses\/dompurify@[^/]+\/LICENSE$/.test(file.path))
   assert.deepEqual(purifyNotices.map(file => file.path), [`licenses/dompurify@${pkg.devDependencies.dompurify}/LICENSE`])
