@@ -21,20 +21,32 @@ CircleCI runs these gates on managed macOS VMs and adds the real first-install/e
 
 ## Matrix
 
-Following `~/orca/projects/dsh-session-cleanup/.circleci/config.yml` and its shared-worker approach:
+PRs and pushes to `main` run three CircleCI jobs on Xcode 26.4.1 / m4pro.medium. Linux tests and dependency audits still run separately in GitHub Actions. Manual runs default to the same three jobs unless `full-compatibility` is explicitly set to `true`.
 
-| Job | Executor | Node | Scope |
+| Job | Node | When | Scope |
 |---|---|---|---|
-| macos-secret-scan | Xcode 26.4.1 / m4pro.medium | 22.23.4 | Pinned Gitleaks history/candidate gate and location-only findings |
-| macos-core-node22 | Xcode 26.4.1 / m4pro.medium | 22.23.4 | Core regressions and shipping allowlist |
-| macos-core-node24 | Same | 24.22.1 | Core regressions and shipping allowlist |
-| macos-orca-live-node22 | Same | 22.23.4 | Core, Orca plugin checks, staging, private first install, SQLite, and example lifecycle |
-| macos-orca-live-node24 | Same | 24.22.1 | Same live checks |
-| macos-orca-live-node26-baseline | Same | 26.13.0 (first 26 LTS) | Same live checks |
-| macos-orca-live-node26-patch | Same | 26.13.1 | Same live checks |
-| macos-orca-live-node26-latest | Same | Rolling stable 26.x | Same live checks |
+| macos-secret-scan | 22.23.4 | Always | Pinned Gitleaks history/candidate gate and location-only findings |
+| macos-orca-live-node22 | 22.23.4 | Always | Core, Orca plugin checks, staging, private first install, SQLite, and example lifecycle |
+| macos-orca-live-node26-latest | Rolling stable 26.x | Always | Same live checks |
+| macos-core-node22 | 22.23.4 | Full only | Core regressions and shipping allowlist |
+| macos-core-node24 | 24.22.1 | Full only | Same core checks |
+| macos-orca-live-node24 | 24.22.1 | Full only | Same live checks |
+| macos-orca-live-node26-baseline | 26.13.0 (first 26 LTS) | Full only | Same live checks |
+| macos-orca-live-node26-patch | 26.13.1 | Full only | Same live checks |
+| macos-orca-live-latest-rig-node-* | All five Node versions above | Full only | Live checks with the latest stable OpenRig |
 
-The pinned Node orb resolves `26` to the latest stable 26.x release (26.14.0 as of December 2026, per the [Node.js release index](https://nodejs.org/dist/index.json)). Fixed cells require the exact patch; the rolling cell refuses other majors, prereleases, and releases below 26.13.0. Each Node lane runs twice: `supported` exercises the plugin's private first install of OpenRig 0.7.13, and `latest` resolves the official npm `latest` tag to a stable exact version and installs it in a separate disposable prefix. Both run the live plugin checks and fail unless the reported Node and OpenRig versions match the cell. Frozen-bundle launch remains restricted to the supported OpenRig pin: other versions must validate the templates and prove that the frozen-launch review is refused before any archive is staged. No self-hosted runner, model account, secret context, deployment or publication is configured.
+Run the full compatibility matrix when adopting a new major version of Node, OpenRig, or Orca. The `macos-compatibility` workflow replaces `macos-validation` for that run. It is not scheduled and does not run automatically on PRs or pushes. In CircleCI, select the pipeline and branch under **Trigger Pipeline**, then use **Add Parameters** to set the Boolean `full-compatibility` parameter to `true`. For this project's CLI:
+
+```sh
+circleci pipeline run \
+  --project circleci/4b33f991-6901-4499-9855-5965f4396514/7488aefc-b9ab-4810-a845-3fb1fb6a7575 \
+  --definition-id e02de98b-6ed9-4941-9351-dcba583264f3 \
+  --branch main --param full-compatibility=true
+```
+
+Intel Mac validation remains [a separate manual run](INTEL-CI.md) on reviewed code.
+
+The pinned Node orb resolves `26` to the latest stable 26.x release (26.14.0 as of December 2026, per the [Node.js release index](https://nodejs.org/dist/index.json)). Fixed cells require the exact patch; the rolling cell refuses other majors, prereleases, and releases below 26.13.0. In the full matrix each Node lane runs twice: `supported` exercises the plugin's private first install of OpenRig 0.7.13, and `latest` resolves the official npm `latest` tag to a stable exact version and installs it in a separate disposable prefix. Both run the live plugin checks and fail unless the reported Node and OpenRig versions match the cell. Frozen-bundle launch remains restricted to the supported OpenRig pin: other versions must validate the templates and prove that the frozen-launch review is refused before any archive is staged. No self-hosted runner, model account, secret context, deployment or publication is configured.
 
 All core and live jobs require `macos-secret-scan` to pass. Gitleaks 8.24.3 is downloaded from its official release into a private temporary directory, verified against a pinned SHA-256, and removed afterward. Both reachable Git history and a private copy of current Git candidates are checked; untracked first-commit files are included, ignored dependency/profile trees are not copied, and force-tracked credential files are blocked. Raw scanner streams and reports are withheld and deleted. Only locations/rule IDs are uploaded. Failure to complete either scan is not a pass.
 
@@ -179,7 +191,7 @@ circleci project trigger list --project-id 7488aefc-b9ab-4810-a845-3fb1fb6a7575 
 circleci run list --project circleci/4b33f991-6901-4499-9855-5965f4396514/7488aefc-b9ab-4810-a845-3fb1fb6a7575 --branch main --json
 ```
 
-Check that a received run names the intended commit and creates the secret gate, both core jobs, and all ten live jobs (five Node versions × two OpenRig targets). A project connection, an empty GitHub commit-status response, or a pipeline record without workflows is not a passing test result. No secret values are needed for these metadata-only diagnostics.
+Check that a received run names the intended commit and creates the secret gate and the two supported-OpenRig live jobs. A manual `full-compatibility=true` run should instead create 13 jobs: the secret gate, both core jobs, and all ten live jobs (five Node versions × two OpenRig targets). A project connection, an empty GitHub commit-status response, or a pipeline record without workflows is not a passing test result. No secret values are needed for these metadata-only diagnostics.
 
 ## Validation status
 

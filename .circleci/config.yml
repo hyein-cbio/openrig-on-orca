@@ -1,5 +1,10 @@
 version: 2.1
 
+parameters:
+  full-compatibility:
+    type: boolean
+    default: false
+
 orbs:
   node: circleci/node@7.2.1
 
@@ -107,13 +112,30 @@ workflows:
     # Same GitHub App only-build-prs preset as dsh-session-cleanup.
     # Fork exclusion must also be configured in the GitHub App trigger, not inferred here.
     when: >-
-      pipeline.event.name == "api" or
+      (pipeline.event.name == "api" and not pipeline.parameters.full-compatibility) or
       (pipeline.event.name == "push" and pipeline.event.github.ref == "refs/heads/main") or
       (pipeline.event.name == "pull_request" and
       (pipeline.event.action == "opened" or pipeline.event.action == "synchronize" or pipeline.event.action == "reopened"))
     jobs:
-      - secrets:
+      - &secret-gate
+        secrets:
           name: macos-secret-scan
+      - &live-node22
+        orca-live:
+          name: macos-orca-live-node22
+          node-version: "22.23.4"
+          requires: [macos-secret-scan]
+      - &live-node26
+        orca-live:
+          name: macos-orca-live-node26-latest
+          node-version: "26"
+          requires: [macos-secret-scan]
+
+  macos-compatibility:
+    # An explicit opt-in replaces the default workflow rather than repeating its jobs.
+    when: pipeline.event.name == "api" and pipeline.parameters.full-compatibility
+    jobs:
+      - *secret-gate
       - core:
           name: macos-core-node22
           node-version: "22.23.4"
@@ -122,10 +144,7 @@ workflows:
           name: macos-core-node24
           node-version: "24.22.1"
           requires: [macos-secret-scan]
-      - orca-live:
-          name: macos-orca-live-node22
-          node-version: "22.23.4"
-          requires: [macos-secret-scan]
+      - *live-node22
       - orca-live:
           name: macos-orca-live-node24
           node-version: "24.22.1"
@@ -138,10 +157,7 @@ workflows:
           name: macos-orca-live-node26-patch
           node-version: "26.13.1"
           requires: [macos-secret-scan]
-      - orca-live:
-          name: macos-orca-live-node26-latest
-          node-version: "26"
-          requires: [macos-secret-scan]
+      - *live-node26
       - orca-live:
           name: macos-orca-live-latest-rig-node-<< matrix.node-version >>
           matrix:

@@ -167,8 +167,26 @@ test('CircleCI uses managed macOS, pinned versions and no credential context or 
   assert.match(config, /store_test_results/); assert.match(config, /store_artifacts/)
   assert.match(config, /node ci\/ensure-tmux\.mjs --install/)
   assert.doesNotMatch(config, /command -v tmux.*\|\| brew install/)
-  const { workflows, jobs } = parse(config)
-  const live = workflows['macos-validation'].jobs.flatMap(job => job['orca-live'] ? [job['orca-live']] : [])
+  const { workflows, jobs, parameters } = parse(config)
+  const smoke = workflows['macos-validation']
+  const full = workflows['macos-compatibility']
+  assert.deepEqual(parameters['full-compatibility'], { type: 'boolean', default: false })
+  assert.deepEqual(Object.keys(workflows), ['macos-validation', 'macos-compatibility'])
+  assert.equal(full.when, 'pipeline.event.name == "api" and pipeline.parameters.full-compatibility')
+  assert.match(smoke.when, /\(pipeline\.event\.name == "api" and not pipeline\.parameters\.full-compatibility\)/)
+  assert.deepEqual(smoke.jobs.map(job => [Object.keys(job)[0], Object.values(job)[0].name]), [
+    ['secrets', 'macos-secret-scan'], ['orca-live', 'macos-orca-live-node22'], ['orca-live', 'macos-orca-live-node26-latest'],
+  ])
+  assert.deepEqual(smoke.jobs.slice(1).map(job => job['orca-live']['node-version']), ['22.23.4', '26'])
+  for (const job of smoke.jobs) {
+    const [kind, cell] = Object.entries(job)[0]
+    assert.deepEqual(full.jobs.find(candidate => candidate[kind]?.name === cell.name), job)
+  }
+  const core = full.jobs.flatMap(job => job.core ? [job.core] : [])
+  assert.deepEqual(core.map(job => job['node-version']), ['22.23.4', '24.22.1'])
+  for (const job of core) assert.deepEqual(job.requires, ['macos-secret-scan'])
+  const live = full.jobs.flatMap(job => job['orca-live'] ? [job['orca-live']] : [])
+  assert.equal(full.jobs.length, 1 + core.length + live.length)
   const supported = live.filter(job => !job.matrix)
   assert.deepEqual(supported.map(job => job['node-version']), [...NODES])
   assert.equal(new Set(supported.map(job => job.name)).size, NODES.length)
