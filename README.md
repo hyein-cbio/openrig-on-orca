@@ -24,7 +24,7 @@ OpenRig daemon + team / seat
 - **Agents:** Choose Claude Code, Codex, both, or configure later. Installation and daemon setup can finish without an agent; agent-team execution remains unavailable.
 - **Not required:** Herdr, cmux, Ghostty, or a separate terminal app.
 - **Optional:** Homebrew, nvm, curl, jq, git, gh, and Docker. Individual features or projects may need them, but they are not universal installation gates.
-- Managed OpenRig installation is pinned to **`0.7.13`** and installs from the shipped lockfile (`managed-runtime/package-lock.json`) with `npm ci --ignore-scripts`, so every dependency is fixed to a recorded version and SHA-512. Without an explicit `rigPath`, an OpenRig on PATH newer than `0.7.13` is preferred; otherwise the managed copy is used when installed, and any PATH OpenRig otherwise. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon. OpenRig and its native SQLite binding must still pass verification with the selected Node.
+- Managed OpenRig installation is pinned to **`0.7.13`** and installs from the shipped lockfile (`managed-runtime/package-lock.json`) with `npm ci --ignore-scripts`, so every dependency is fixed to a recorded version and SHA-512. Without an explicit `rigPath`, the plugin prefers a newer PATH OpenRig that passes SQLite verification with the selected Node. If that check fails, it uses the managed copy when the managed copy passes verification. An older or equal PATH release is used when no managed copy is installed. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon.
 
 ## Install in Orca
 

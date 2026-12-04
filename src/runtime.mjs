@@ -118,12 +118,28 @@ async function regularFile(file) {
   try { return (await stat(file)).isFile() } catch { return false }
 }
 
+async function rigVersionOf(rig, node, env, execute) {
+  const command = await rigInvocation(rig, node)
+  const result = await execute(command.file, [...command.args, '--version'], { env })
+  const version = result.stdout.trim()
+  return result.ok && compareVersions(version, OPENRIG_VERSION) !== null ? version : null
+}
+
 /**
- * An explicit rigPath wins. Otherwise a PATH rig newer than the managed pin is preferred; else the managed copy; else any PATH rig.
- * @returns {Promise<{ rig: string | null, source: 'configured' | 'path' | 'managed' | null }>}
+ * Explicit rigPath wins. A newer PATH rig takes precedence over the managed copy if its SQLite check passes.
+ * If neither passes verification, report the original preferred candidate's diagnostics.
+ * @returns {Promise<{ rig: string | null, source: 'configured' | 'path' | 'managed' | null, rigVersion: string | null, sqlite: {status: string, detail: string} }>}
  */
 export async function selectRig(config, env, node, execute = run) {
-  if (config.rigPath) return { rig: await executable(config.rigPath) ? config.rigPath : null, source: 'configured' }
+  const probe = async (rig, source, version = undefined) => {
+    if (!rig || !node) {
+      return { rig, source, rigVersion: null, sqlite: { status: 'unavailable', detail: 'Install OpenRig with the selected Node first.' } }
+    }
+    const rigVersion = version ?? await rigVersionOf(rig, node, env, execute)
+    const sqlite = await verifySqlite(rig, node, env, execute)
+    return { rig, source, rigVersion, sqlite }
+  }
+  if (config.rigPath) return probe(await executable(config.rigPath) ? config.rigPath : null, 'configured')
   const owned = await realpath(managedRoot(config)).catch(() => managedRoot(config))
   let external = null
   for (const dir of (env.PATH || '').split(path.delimiter).filter(Boolean)) {
@@ -136,11 +152,14 @@ export async function selectRig(config, env, node, execute = run) {
   }
   const managed = await regularFile(managedRigPath(config)) ? managedRigPath(config) : null
   if (external && managed && node) {
-    const command = await rigInvocation(external, node)
-    const result = await execute(command.file, [...command.args, '--version'], { env })
-    if (!(result.ok && compareVersions(result.stdout.trim(), OPENRIG_VERSION) > 0)) return { rig: managed, source: 'managed' }
+    const version = await rigVersionOf(external, node, env, execute)
+    if (!(compareVersions(version, OPENRIG_VERSION) > 0)) return probe(managed, 'managed')
+    const preferred = await probe(external, 'path', version)
+    if (preferred.sqlite.status === 'ready') return preferred
+    const fallback = await probe(managed, 'managed')
+    return fallback.rigVersion && fallback.sqlite.status === 'ready' ? fallback : preferred
   }
-  return external ? { rig: external, source: 'path' } : { rig: managed, source: managed ? 'managed' : null }
+  return external ? probe(external, 'path') : probe(managed, managed ? 'managed' : null)
 }
 
 export function nodeSupported(version) {
@@ -180,16 +199,8 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
     if (result.ok) tmuxVersion = result.stdout.trim()
     else tools.tmux = null
   }
-  const selectedRig = await selectRig(config, env, tools.node, execute)
-  tools.rig = selectedRig.rig
-  let rigVersion = null
-  let sqlite = { status: 'unavailable', detail: 'Install OpenRig with the selected Node first.' }
-  if (tools.rig && tools.node) {
-    const command = await rigInvocation(tools.rig, tools.node)
-    const result = await execute(command.file, [...command.args, '--version'], { env })
-    if (result.ok && /^\d+\.\d+\.\d+/.test(result.stdout.trim())) rigVersion = result.stdout.trim()
-    sqlite = await verifySqlite(tools.rig, tools.node, env, execute)
-  }
+  const { rig, source, rigVersion, sqlite } = await selectRig(config, env, tools.node, execute)
+  tools.rig = rig
   const providers = []
   // Skipping provider auth must not change the preference order of the Node candidates above.
   for (const provider of !checkProviders || config.provider === 'none' ? [] : config.provider === 'both' ? ['claude', 'codex'] : [config.provider]) {
@@ -204,7 +215,7 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
   }
   const installed = Boolean(tools.node && tools.tmux && rigVersion && sqlite.status === 'ready')
   return {
-    platform, arch, config, nodes, tools, rigSource: tools.rig ? selectedRig.source : null, rigVersion, tmuxVersion, sqlite, providers,
+    platform, arch, config, nodes, tools, rigSource: rig ? source : null, rigVersion, tmuxVersion, sqlite, providers,
     stage: !installed ? 'dependencies-missing' : !providers.length ? 'installed-agent-deferred' : providers.every(p => p.status === 'authenticated') ? 'ready' : 'agent-setup-required',
     installed, ready: installed && providers.length > 0 && providers.every(p => p.status === 'authenticated')
   }

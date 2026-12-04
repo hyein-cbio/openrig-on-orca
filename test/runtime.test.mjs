@@ -178,7 +178,10 @@ test('a PATH rig newer than the managed pin wins; otherwise the managed copy is 
     const config = configFrom({ root, nodePath: process.execPath, tmuxPath: '/does-not-exist', provider: 'none' })
     const managedBin = path.join(root, 'runtime', 'node_modules', '.bin')
     // Only these directories are searched, so the host's own rig installations cannot leak in.
-    const select = (extra = {}) => selectRig(configFrom({ ...config, ...extra }), { PATH: `${managedBin}:${bin}` }, process.execPath)
+    const select = async (extra = {}) => {
+      const { rig, source } = await selectRig(configFrom({ ...config, ...extra }), { PATH: `${managedBin}:${bin}` }, process.execPath)
+      return { rig, source }
+    }
     assert.deepEqual(await select(), { rig: null, source: null })
     const managed = managedRigPath(config)
     await mkdir(path.dirname(managed), { recursive: true })
@@ -206,6 +209,43 @@ test('a PATH rig newer than the managed pin wins; otherwise the managed copy is 
     const discovered = await discover(config, { baseEnv: { HOME: dir, PATH: `${bin}:/usr/bin:/bin` }, platform: 'linux', arch: 'x64' })
     assert.equal(discovered.rigSource, 'path'); assert.equal(discovered.rigVersion, '0.7.28 (external)')
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a newer PATH rig with unusable SQLite falls back to a verified managed rig', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'openrig-sqlite-fallback-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const external = path.join(dir, 'external')
+  const shim = path.join(external, 'rig')
+  const tmux = path.join(dir, 'tmux')
+  const config = configFrom({ root: path.join(dir, 'data'), nodePath: process.execPath, tmuxPath: tmux, extraPath: external })
+  const managed = managedRigPath(config)
+  const managedPackage = path.dirname(path.dirname(managed))
+  const sqlite = pkg => path.join(pkg, 'node_modules', 'better-sqlite3', 'index.js')
+  const workingBinding = "module.exports = class { prepare() { return { get() {} } } close() {} }\n"
+  await mkdir(path.dirname(managed), { recursive: true })
+  await mkdir(path.dirname(sqlite(managedPackage)), { recursive: true })
+  await mkdir(external)
+  await writeFile(path.join(managedPackage, 'package.json'), '{"name":"@openrig/cli"}')
+  await writeFile(sqlite(managedPackage), workingBinding)
+  await writeFile(managed, "console.log('0.7.13 (managed)')\n")
+  await writeFile(shim, "#!/bin/sh\nprintf '0.7.28 (external)\\n'\n", { mode: 0o755 })
+  await writeFile(tmux, "#!/bin/sh\nprintf 'tmux 3.8\\n'\n", { mode: 0o755 })
+  const scan = (extra = {}) => discover({ ...config, ...extra }, { baseEnv: { HOME: dir, PATH: '' } })
+  const state = result => [result.tools.rig, result.rigSource, result.rigVersion, result.sqlite.status, result.installed]
+  const managedReady = [managed, 'managed', '0.7.13 (managed)', 'ready', true]
+
+  assert.deepEqual(state(await scan()), managedReady, 'a shim outside its package cannot be verified')
+  assert.deepEqual(state(await scan({ rigPath: shim })), [shim, 'configured', '0.7.28 (external)', 'unverified', false])
+  await writeFile(path.join(external, 'package.json'), '{"name":"@openrig/cli"}')
+  await mkdir(path.dirname(sqlite(external)), { recursive: true })
+  await writeFile(sqlite(external), 'throw new Error("SQLite load failed")\n')
+  assert.deepEqual(state(await scan()), managedReady, 'a failed SQLite load also triggers fallback')
+
+  await rm(sqlite(managedPackage))
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'failed', false])
+  await writeFile(sqlite(managedPackage), workingBinding)
+  await writeFile(sqlite(external), workingBinding)
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'ready', true])
 })
 
 test('native Windows is refused rather than trying POSIX commands', async () => {
