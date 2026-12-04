@@ -70,6 +70,13 @@ test('the managed runtime lockfile pins OpenRig 0.7.13 and every dependency to r
   assert.equal(lock.lockfileVersion, 3)
   assert.deepEqual(lock.packages[''].dependencies, manifest.dependencies)
   assert.equal(lock.packages['node_modules/@openrig/cli'].version, OPENRIG_VERSION)
+  // Check the copy resolved by OpenRig, including a nested copy that could shadow a patched root dependency.
+  for (const dependency of ['tar', '@hono/node-server']) {
+    const pin = manifest.overrides['@openrig/cli'][dependency]
+    assert.match(pin, /^\d+\.\d+\.\d+$/)
+    const entry = lock.packages[`node_modules/@openrig/cli/node_modules/${dependency}`] ?? lock.packages[`node_modules/${dependency}`]
+    assert.equal(entry.version, pin, `${dependency} must resolve to the security override`)
+  }
   const entries = Object.entries(lock.packages).filter(([name]) => name)
   assert.ok(entries.length > 100)
   for (const [name, entry] of entries) {

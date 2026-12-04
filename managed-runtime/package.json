@@ -3,5 +3,11 @@
   "private": true,
   "dependencies": {
     "@openrig/cli": "0.7.13"
+  },
+  "overrides": {
+    "@openrig/cli": {
+      "@hono/node-server": "2.1.11",
+      "tar": "8.0.2"
+    }
   }
 }

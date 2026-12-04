@@ -1,6 +1,6 @@
 name: Linux tests
 
-# Ordinary npm test on Ubuntu. macOS coverage stays in CircleCI and Intel Mac CI.
+# Unit tests and dependency audits on Ubuntu. macOS coverage stays in CircleCI and Intel Mac CI.
 on:
   push:
     branches: [main]
@@ -26,3 +26,8 @@ jobs:
         run: npm ci
       - name: Run tests
         run: npm test
+      - name: Audit plugin dependencies
+        run: npm audit --audit-level=moderate
+      - name: Audit managed OpenRig dependencies
+        working-directory: managed-runtime
+        run: npm audit --audit-level=moderate

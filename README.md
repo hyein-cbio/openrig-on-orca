@@ -26,6 +26,8 @@ OpenRig daemon + team / seat
 - **Optional:** Homebrew, nvm, curl, jq, git, gh, and Docker. Individual features or projects may need them, but they are not universal installation gates.
 - Managed OpenRig installation is pinned to **`0.7.13`** and installs from the shipped lockfile (`managed-runtime/package-lock.json`) with `npm ci --ignore-scripts`, so every dependency is fixed to a recorded version and SHA-512. Without an explicit `rigPath`, the plugin prefers a newer PATH OpenRig that passes SQLite verification with the selected Node. If that check fails, it uses the managed copy when the managed copy passes verification. An older or equal PATH release is used when no managed copy is installed. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon.
 
+If you already installed managed OpenRig, stop its running teams and daemon before using **Install managed OpenRig** again from the Preparation tab. Updating the plugin alone does not replace previously installed dependencies. This does not update an external OpenRig on PATH.
+
 ## Install in Orca
 
 Intel and Apple Silicon use the same plugin and installation path. On Intel, use native x64 Orca and Node; the plugin checks for OpenRig, tmux and a working SQLite binding. See [Intel Mac setup and verification](docs/INTEL-MAC.md).
