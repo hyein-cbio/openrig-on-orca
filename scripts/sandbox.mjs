@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { configFrom, environment, findExecutable, OPENRIG_VERSION, quote, rigInvocation } from '../src/runtime.mjs'
+import { configFrom, environment, findExecutable, LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION, quote, rigInvocation } from '../src/runtime.mjs'
 import { stagePlugin } from './stage.mjs'
 import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
@@ -369,7 +369,7 @@ sandbox: try {
   })
   fixtureStarted = false
   check('example-stopped', 'Explicit plugin stop action stops only the recorded terminal demo')
-  const supportsFrozenLaunch = report.versions.openrig === OPENRIG_VERSION
+  const supportsFrozenLaunch = LAUNCH_REVIEW_VERSIONS.includes(String(report.versions.openrig || '').split(' ')[0])
   for (const provider of ['claude', 'codex']) {
     const template = await executePlan(`example-${provider}`, workspace.id)
     const directory = template.plan.example.directory

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { buildPlan, fingerprint, PlanStore } from '../src/plans.mjs'
-import { configFrom } from '../src/runtime.mjs'
+import { configFrom, OPENRIG_VERSION } from '../src/runtime.mjs'
 import { resolveDaemonStart } from '../src/daemon-start.mjs'
 
 const daemonOptions = { portFree: async () => true, execute: async (_file, _args, { env }) => ({ ok: true, stdout: JSON.stringify({ value: path.join(env.OPENRIG_HOME, 'openrig.sqlite') }) }) }
@@ -52,15 +52,31 @@ test('TUI sockets are short and private, created only by confirmation execution,
 })
 test('OpenRig install is pinned, private, reviewed and does not run rig setup', async () => {
   const plan = await buildPlan('install-rig', config, snapshot, workspace)
-  assert.match(plan.command, /@openrig\/cli@0\.7\.13/)
+  assert.match(plan.command, /managed-runtime\/package-lock\.json/)
   assert.match(plan.command, /plugin.*run/)
   // 1Password resolves a plugin by command name, not an absolute npm path.
-  assert.match(plan.command, /run.*npm/)
+  assert.match(plan.command, /'run'\W+'--'\W+'npm'\W+'ci'\W+'--ignore-scripts'/)
   assert.doesNotMatch(plan.command, /usr\/local\/bin\/npm/)
-  assert.match(plan.command, /--prefix/)
-  assert.match(plan.command, /plugin data\/runtime/)
+  assert.doesNotMatch(plan.command, /npm install|--prefix|@openrig\/cli@/, 'npm ci installs only the shipped lockfile')
+  assert.match(plan.command, /cd -- \W+[^']*plugin data\/runtime\W/)
   assert.doesNotMatch(plan.command, /install.*-g\b|rig setup|herdr|ghostty/)
-  assert.ok(plan.warnings.some(w => w.includes('native SQLite')))
+  assert.ok(plan.warnings.some(w => w.includes('native SQLite') && w.includes('SHA-512')))
+})
+
+test('the managed runtime lockfile pins OpenRig 0.7.13 and every dependency to registry bytes', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../managed-runtime/package.json', import.meta.url), 'utf8'))
+  const lock = JSON.parse(await readFile(new URL('../managed-runtime/package-lock.json', import.meta.url), 'utf8'))
+  assert.deepEqual(manifest.dependencies, { '@openrig/cli': OPENRIG_VERSION })
+  assert.equal(lock.lockfileVersion, 3)
+  assert.deepEqual(lock.packages[''].dependencies, manifest.dependencies)
+  assert.equal(lock.packages['node_modules/@openrig/cli'].version, OPENRIG_VERSION)
+  const entries = Object.entries(lock.packages).filter(([name]) => name)
+  assert.ok(entries.length > 100)
+  for (const [name, entry] of entries) {
+    assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]+={0,2}$/, name)
+    assert.ok(entry.resolved.startsWith('https://registry.npmjs.org/'), name)
+    assert.equal(entry.os ?? entry.cpu, undefined, `${name} must not make the lock platform-specific`)
+  }
 })
 
 test('tmux supports existing brew and Linux package managers, no brew is not a hidden dependency', async () => {

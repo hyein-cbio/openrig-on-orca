@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm, access, realpath } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, access, realpath, chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { absolute, configFrom, environment, commandEnvironment, discover, nodeSupported, quote, run, seatsFrom, rigInvocation, listSeats } from '../src/runtime.mjs'
+import { absolute, compareVersions, configFrom, environment, commandEnvironment, discover, managedRigPath, nodeSupported, quote, run, seatsFrom, rigInvocation, listSeats, selectRig } from '../src/runtime.mjs'
 
 test('configuration rejects unknown fields, relative paths, shell lines and provider typos', () => {
   for (const value of [{ provider: 'magic' }, { daemonPort: '0' }, { daemonPort: '08080' }, { daemonPort: '043811' }, { daemonPort: '65535' }, { daemonPort: '43811;id' }, { nodePath: 'node' }, { root: '/' }, { tmuxPath: '/bin/tmux\nwhoami' }, { constructor: 'oops' }, { extraPath: '/bin:relative' }]) {
@@ -156,6 +156,96 @@ test('seat projection requests supported native fields and leaves cwd unverified
     })
     assert.equal(result[0].cwd, null); assert.equal(result[0].model, 'declared-model')
   } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('rig versions compare numerically and ignore build suffixes', () => {
+  assert.equal(compareVersions('0.7.28 (18868049)', '0.7.13'), 1)
+  assert.equal(compareVersions('0.7.13 (b69cc929)', '0.7.13'), 0)
+  assert.equal(compareVersions('0.7.9', '0.7.13'), -1)
+  assert.equal(compareVersions('0.10.0', '0.9.99'), 1)
+  assert.equal(compareVersions('unknown', '0.7.13'), null)
+})
+
+test('a PATH rig newer than the managed pin wins; otherwise the managed copy is preferred', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'openrig-select-'))
+  try {
+    const bin = path.join(dir, 'bin'), root = path.join(dir, 'data')
+    await mkdir(bin)
+    const external = async version => {
+      await writeFile(path.join(bin, 'rig'), `#!/bin/sh\n[ "$1" = --version ] && echo '${version} (external)'\n`)
+      await chmod(path.join(bin, 'rig'), 0o755)
+    }
+    const config = configFrom({ root, nodePath: process.execPath, tmuxPath: '/does-not-exist', provider: 'none' })
+    const managedBin = path.join(root, 'runtime', 'node_modules', '.bin')
+    // Only these directories are searched, so the host's own rig installations cannot leak in.
+    const select = async (extra = {}) => {
+      const { rig, source } = await selectRig(configFrom({ ...config, ...extra }), { PATH: `${managedBin}:${bin}` }, process.execPath)
+      return { rig, source }
+    }
+    assert.deepEqual(await select(), { rig: null, source: null })
+    const managed = managedRigPath(config)
+    await mkdir(path.dirname(managed), { recursive: true })
+    await writeFile(managed, "console.log('0.7.13 (managed)')\n")
+    // A missing node_modules/.bin link must not hide the managed package entry.
+    assert.deepEqual(await select(), { rig: managed, source: 'managed' })
+    await external('0.7.28')
+    assert.deepEqual(await select(), { rig: path.join(bin, 'rig'), source: 'path' })
+    for (const version of ['0.7.13', '0.7.12', 'not-a-version']) {
+      await external(version)
+      assert.deepEqual(await select(), { rig: managed, source: 'managed' }, `${version} on PATH is not newer than the managed pin`)
+    }
+    await rm(path.dirname(managed), { recursive: true })
+    assert.deepEqual(await select(), { rig: path.join(bin, 'rig'), source: 'path' }, 'an older PATH rig is still used when nothing is managed')
+    await rm(path.join(bin, 'rig'))
+    await mkdir(managedBin, { recursive: true })
+    await writeFile(path.join(managedBin, 'rig'), "#!/bin/sh\necho '0.7.13 (managed link)'\n", { mode: 0o755 })
+    assert.deepEqual(await select(), { rig: null, source: null }, 'a managed bin link is never reported as an external PATH rig')
+    assert.deepEqual(await select({ rigPath: path.join(managedBin, 'rig') }), { rig: path.join(managedBin, 'rig'), source: 'configured' })
+    assert.deepEqual(await select({ rigPath: '/does-not-exist' }), { rig: null, source: 'configured' }, 'an explicit rigPath never falls back')
+    // Discovery reports the selected rig and version; a fake rig first on PATH keeps this independent of the host.
+    await mkdir(path.dirname(managed), { recursive: true })
+    await writeFile(managed, "console.log('0.7.13 (managed)')\n")
+    await external('0.7.28')
+    const discovered = await discover(config, { baseEnv: { HOME: dir, PATH: `${bin}:/usr/bin:/bin` }, platform: 'linux', arch: 'x64' })
+    assert.equal(discovered.rigSource, 'path'); assert.equal(discovered.rigVersion, '0.7.28 (external)')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a newer PATH rig with unusable SQLite falls back to a verified managed rig', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'openrig-sqlite-fallback-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const external = path.join(dir, 'external')
+  const shim = path.join(external, 'rig')
+  const tmux = path.join(dir, 'tmux')
+  const config = configFrom({ root: path.join(dir, 'data'), nodePath: process.execPath, tmuxPath: tmux, extraPath: external })
+  const managed = managedRigPath(config)
+  const managedPackage = path.dirname(path.dirname(managed))
+  const sqlite = pkg => path.join(pkg, 'node_modules', 'better-sqlite3', 'index.js')
+  const workingBinding = "module.exports = class { prepare() { return { get() {} } } close() {} }\n"
+  await mkdir(path.dirname(managed), { recursive: true })
+  await mkdir(path.dirname(sqlite(managedPackage)), { recursive: true })
+  await mkdir(external)
+  await writeFile(path.join(managedPackage, 'package.json'), '{"name":"@openrig/cli"}')
+  await writeFile(sqlite(managedPackage), workingBinding)
+  await writeFile(managed, "console.log('0.7.13 (managed)')\n")
+  await writeFile(shim, "#!/bin/sh\nprintf '0.7.28 (external)\\n'\n", { mode: 0o755 })
+  await writeFile(tmux, "#!/bin/sh\nprintf 'tmux 3.8\\n'\n", { mode: 0o755 })
+  const scan = (extra = {}) => discover({ ...config, ...extra }, { baseEnv: { HOME: dir, PATH: '' } })
+  const state = result => [result.tools.rig, result.rigSource, result.rigVersion, result.sqlite.status, result.installed]
+  const managedReady = [managed, 'managed', '0.7.13 (managed)', 'ready', true]
+
+  assert.deepEqual(state(await scan()), managedReady, 'a shim outside its package cannot be verified')
+  assert.deepEqual(state(await scan({ rigPath: shim })), [shim, 'configured', '0.7.28 (external)', 'unverified', false])
+  await writeFile(path.join(external, 'package.json'), '{"name":"@openrig/cli"}')
+  await mkdir(path.dirname(sqlite(external)), { recursive: true })
+  await writeFile(sqlite(external), 'throw new Error("SQLite load failed")\n')
+  assert.deepEqual(state(await scan()), managedReady, 'a failed SQLite load also triggers fallback')
+
+  await rm(sqlite(managedPackage))
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'failed', false])
+  await writeFile(sqlite(managedPackage), workingBinding)
+  await writeFile(sqlite(external), workingBinding)
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'ready', true])
 })
 
 test('native Windows is refused rather than trying POSIX commands', async () => {

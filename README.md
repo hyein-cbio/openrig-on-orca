@@ -2,7 +2,7 @@
 
 **tmux-backed OpenRig, Orca-fronted UI.** An Orca plugin that works without a preinstalled OpenRig. OpenRig retains ownership of team execution and seat lifecycles; Orca provides setup guidance, team TUI terminals, and read-only agent timelines.
 
-> Early release `0.1.1`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
+> Early release `0.1.2`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
 
 ## License and trust
 
@@ -24,7 +24,7 @@ OpenRig daemon + team / seat
 - **Agents:** Choose Claude Code, Codex, both, or configure later. Installation and daemon setup can finish without an agent; agent-team execution remains unavailable.
 - **Not required:** Herdr, cmux, Ghostty, or a separate terminal app.
 - **Optional:** Homebrew, nvm, curl, jq, git, gh, and Docker. Individual features or projects may need them, but they are not universal installation gates.
-- Managed OpenRig installation is pinned to **`0.7.13`**. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon. OpenRig and its native SQLite binding must still pass verification with the selected Node.
+- Managed OpenRig installation is pinned to **`0.7.13`** and installs from the shipped lockfile (`managed-runtime/package-lock.json`) with `npm ci --ignore-scripts`, so every dependency is fixed to a recorded version and SHA-512. Without an explicit `rigPath`, the plugin prefers a newer PATH OpenRig that passes SQLite verification with the selected Node. If that check fails, it uses the managed copy when the managed copy passes verification. An older or equal PATH release is used when no managed copy is installed. The plugin accepts ordinary Node.js **22 or later** on supported hosts, including Apple Silicon.
 
 ## Install in Orca
 
@@ -33,7 +33,7 @@ Intel and Apple Silicon use the same plugin and installation path. On Intel, use
 Once a release is listed, find it in the [Orca plugin directory](https://orca.dev/plugins/hyein-cbio/openrig-on-orca), or install the version directly from Git:
 
 ```sh
-orca plugin install hyein-cbio/openrig-on-orca@v0.1.1 --json
+orca plugin install hyein-cbio/openrig-on-orca@v0.1.2 --json
 ```
 
 For a clone without a published tag, load it from the checkout as shown below. Maintainers can follow the [release checklist](docs/RELEASING.md).
@@ -236,7 +236,7 @@ The server fixes a random request ID before execution, stores the body in an exc
 
 - The shipped `starter` uses both Claude and Codex. For a single provider, use an Example Window template or an adapted local YAML spec.
 - Verified launches require an **absolute local YAML spec**. Export library specs locally first. Unresolved library names and remote URLs are not accepted by this path.
-- Preparation uses OpenRig 0.7.13's bundle assembler and integrity inspector to freeze declared specs and resources under `<data>/launches/`. No agents start during preparation, but private review files are created.
+- Preparation uses the bundle assembler and integrity inspector of an audited OpenRig version (`0.7.13` or `0.7.28`) to freeze declared specs and resources under `<data>/launches/`. No agents start during preparation, but private review files are created.
 - Both the panel and terminal show bundle-derived runtime, model and permission declarations. Native defaults and effective host enforcement that cannot be verified are labelled **UNVERIFIED**, not assumed safe.
 - The terminal previews that same bundle. When uncertainties remain, type **`ACCEPT UNVERIFIED SETTINGS`** before **`LAUNCH`**. Other input cancels. No automatic permission bypass or model substitution is added.
 - Execution uses the frozen archive, not the mutable source YAML. Changing original specs or role files does not change the approved launch. Archive changes or an expired five-minute review block execution and require a new review.

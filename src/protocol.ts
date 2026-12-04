@@ -9,7 +9,7 @@ export type Config = typeof DEFAULT_CONFIG
 export interface Tool { path: string; version: string; compatible: boolean }
 export interface Snapshot {
   platform: string; arch: string; config: Config; nodes: Tool[]
-  tools: Record<string, string | null>; rigVersion: string | null; tmuxVersion: string | null
+  tools: Record<string, string | null>; rigSource: 'configured' | 'path' | 'managed' | null; rigVersion: string | null; tmuxVersion: string | null
   sqlite: { status: string; detail: string }
   providers: { provider: string; path: string | null; status: string }[]
   stage: string; installed: boolean; ready: boolean

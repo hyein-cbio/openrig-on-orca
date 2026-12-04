@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { commandEnvironment, environment, fail, findExecutable, instanceDirectory, OPENRIG_VERSION, quote, rigInvocation, shellCommand } from './runtime.mjs'
+import { commandEnvironment, environment, fail, findExecutable, instanceDirectory, managedRoot, OPENRIG_VERSION, quote, rigInvocation, shellCommand } from './runtime.mjs'
 import { operationInstance } from './pods.mjs'
 import { prepareLaunchReview } from './launch-review.mjs'
 import { exampleBundle, writeExampleCommand } from './examples.mjs'
@@ -138,9 +138,13 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
   } else if (action === 'install-rig') {
     title = `Install OpenRig ${OPENRIG_VERSION}`
     source = SOURCES.rig
-    writes = [path.join(root, 'runtime'), 'npm cache in the effective HOME (or configured npm cache)']
-    command = npmCommand(snapshot, ['install', '--prefix', path.join(root, 'runtime'), '--no-audit', '--no-fund', `@openrig/cli@${OPENRIG_VERSION}`])
-    warnings = ['Downloads official npm packages and runs their install scripts, including native SQLite installation. No rig setup, global install, Herdr, or agent launch. Existing external rig installations are not modified.', 'After installation, select the managed rig path if you explicitly configured an external rigPath. Recheck the environment to verify the SQLite binding.']
+    const runtime = managedRoot(config)
+    writes = [runtime, 'npm cache in the effective HOME (or configured npm cache)']
+    // The shipped lockfile pins every dependency and its SHA-512; npm ci refuses any mismatch.
+    // Its better-sqlite3 13.2.0 ships the native binding in prebuilds/ and does not need an install script.
+    const locked = ['package.json', 'package-lock.json'].map(file => fileURLToPath(new URL(`../managed-runtime/${file}`, import.meta.url)))
+    command = `(/bin/mkdir -p ${quote(runtime)} && /bin/cp -- ${locked.map(quote).join(' ')} ${quote(runtime)} && cd -- ${quote(runtime)} && ${npmCommand(snapshot, ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])})`
+    warnings = [`Installs @openrig/cli ${OPENRIG_VERSION} and its exact locked dependency set from the official npm registry with npm ci. Every package must match its recorded SHA-512, and no install scripts run; the native SQLite binding uses the prebuilt binary shipped in its package. Existing files in the plugin runtime directory are replaced. No rig setup, global install, Herdr, or agent launch. Existing external rig installations are not modified, and an OpenRig on PATH newer than ${OPENRIG_VERSION} is still preferred.`, 'After installation, select the managed rig path if you explicitly configured an external rigPath. Recheck the environment to verify the SQLite binding.']
   } else if (action === 'install-tmux') {
     title = 'Install tmux'
     source = SOURCES.tmux

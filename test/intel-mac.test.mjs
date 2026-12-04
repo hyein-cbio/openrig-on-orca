@@ -7,7 +7,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { OPENRIG_VERSION, configFrom, discover } from '../src/runtime.mjs'
+import { LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION, configFrom, discover } from '../src/runtime.mjs'
 import { buildPlan } from '../src/plans.mjs'
 import { buildIntelHarness, runIntelSandbox } from '../scripts/intel/sandbox.mjs'
 import { assertIntelReport } from '../scripts/intel/support.mjs'
@@ -21,7 +21,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
 test('shared implementation, CI, manifest and tests match the reviewed shared-feature baseline', async () => {
   const baseline = JSON.parse(await readFile(path.join(root, 'test/fixtures/apple-silicon-baseline.json'), 'utf8'))
-  assert.equal(Object.keys(baseline.files).length, 233)
+  assert.equal(Object.keys(baseline.files).length, 235)
   for (const [file, expected] of Object.entries(baseline.files)) {
     assert.equal(hash(await readFile(path.join(root, file))), expected, file + ' differs from the reviewed shared baseline')
   }
@@ -117,7 +117,7 @@ test('Intel evidence preserves the normalized OpenRig version used by the frozen
 ${driver.slice(start, end)}
 ${guard}
     return { openrig: report.versions.openrig, supportsFrozenLaunch }
-  })`, { assert, OPENRIG_VERSION })
+  })`, { assert, LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION })
   const result = await verify(`${OPENRIG_VERSION} (b69cc929)`)
   assert.equal(result.openrig, OPENRIG_VERSION)
   assert.equal(result.supportsFrozenLaunch, true)
