@@ -99,6 +99,11 @@ test('live reports prove the selected runtime as well as lifecycle, capture and 
   }
   report.versions = { node: 'v26.14.0', selectedNode: 'v26.14.0', orca: ORCA.version, openrig: OPENRIG_VERSION }
   const options = { install: true, nodeVersion: 'v26.14.0' }
+  const audited = { ...report, versions: { ...report.versions, openrig: '0.7.28' } }
+  const auditedOptions = { nodeVersion: 'v26.14.0', rigVersion: '0.7.28' }
+  assertLiveReport(audited, auditedOptions)
+  const missingFrozenCheck = audited.checks.filter(check => check.id !== 'frozen-launch-review')
+  assert.throws(() => assertLiveReport({ ...audited, checks: missingFrozenCheck }, auditedOptions), /frozen-launch-review/)
   const latest = { ...report, versions: { ...report.versions, openrig: '0.7.26' }, checks: report.checks.filter(check => !['first-install', 'install-opened', 'frozen-launch-review', 'frozen-terminal-launch'].includes(check.id)) }
   const latestOptions = { nodeVersion: 'v26.14.0', rigVersion: '0.7.26' }
   assert.throws(() => assertLiveReport(latest, latestOptions), /frozen-launch-version-guard/)

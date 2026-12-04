@@ -7,7 +7,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { OPENRIG_VERSION, configFrom, discover } from '../src/runtime.mjs'
+import { LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION, configFrom, discover } from '../src/runtime.mjs'
 import { buildPlan } from '../src/plans.mjs'
 import { buildIntelHarness, runIntelSandbox } from '../scripts/intel/sandbox.mjs'
 import { assertIntelReport } from '../scripts/intel/support.mjs'
@@ -117,7 +117,7 @@ test('Intel evidence preserves the normalized OpenRig version used by the frozen
 ${driver.slice(start, end)}
 ${guard}
     return { openrig: report.versions.openrig, supportsFrozenLaunch }
-  })`, { assert, OPENRIG_VERSION })
+  })`, { assert, LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION })
   const result = await verify(`${OPENRIG_VERSION} (b69cc929)`)
   assert.equal(result.openrig, OPENRIG_VERSION)
   assert.equal(result.supportsFrozenLaunch, true)
