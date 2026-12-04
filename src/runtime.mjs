@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 export const OPENRIG_VERSION = '0.7.13'
+/** Releases whose `rig bundle create/inspect` output was verified for the frozen launch review. */
+export const LAUNCH_REVIEW_VERSIONS = ['0.7.13', '0.7.28']
 export const DEFAULT_ROOT = path.join(homedir(), '.local', 'share', 'openrig-for-orca')
 export const PROVIDERS = ['none', 'claude', 'codex', 'both']
 export const DEFAULT_CONFIG = {
@@ -99,6 +101,48 @@ export async function findExecutable(name, env, override = '') {
   return null
 }
 
+/** Numeric x.y.z comparison of `rig --version` output; null when either side is not a release version. */
+export function compareVersions(left, right) {
+  const parse = value => /^(\d+)\.(\d+)\.(\d+)/.exec(String(value || ''))?.slice(1).map(Number)
+  const a = parse(left), b = parse(right)
+  if (!a || !b) return null
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return Math.sign(a[i] - b[i])
+  return 0
+}
+
+export const managedRoot = config => path.join(config.root, 'runtime')
+/** The package entry, not node_modules/.bin, so a missing bin link cannot hide the managed CLI. */
+export const managedRigPath = config => path.join(managedRoot(config), 'node_modules', '@openrig', 'cli', 'dist', 'bin-wrapper.js')
+
+async function regularFile(file) {
+  try { return (await stat(file)).isFile() } catch { return false }
+}
+
+/**
+ * An explicit rigPath wins. Otherwise a PATH rig newer than the managed pin is preferred; else the managed copy; else any PATH rig.
+ * @returns {Promise<{ rig: string | null, source: 'configured' | 'path' | 'managed' | null }>}
+ */
+export async function selectRig(config, env, node, execute = run) {
+  if (config.rigPath) return { rig: await executable(config.rigPath) ? config.rigPath : null, source: 'configured' }
+  const owned = await realpath(managedRoot(config)).catch(() => managedRoot(config))
+  let external = null
+  for (const dir of (env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    const file = path.join(dir, 'rig')
+    if (!await executable(file)) continue
+    const target = await realpath(file).catch(() => file)
+    if (target === owned || target.startsWith(owned + path.sep)) continue
+    external = file
+    break
+  }
+  const managed = await regularFile(managedRigPath(config)) ? managedRigPath(config) : null
+  if (external && managed && node) {
+    const command = await rigInvocation(external, node)
+    const result = await execute(command.file, [...command.args, '--version'], { env })
+    if (!(result.ok && compareVersions(result.stdout.trim(), OPENRIG_VERSION) > 0)) return { rig: managed, source: 'managed' }
+  }
+  return external ? { rig: external, source: 'path' } : { rig: managed, source: managed ? 'managed' : null }
+}
+
 export function nodeSupported(version) {
   const major = /^v?(\d+)\.\d+\.\d+(?:[-+][\w.+-]+)?$/.exec(String(version))?.[1]
   return Number(major) >= 22
@@ -108,7 +152,7 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
   if (!['darwin', 'linux'].includes(platform)) throw fail('unsupported_platform', 'Use macOS or Linux; native Windows is not supported')
   const host = { platform, arch }
   let env = environment(config, baseEnv, host)
-  const names = ['node', 'npm', 'rig', 'tmux', 'claude', 'codex', 'brew', 'port', 'curl', 'jq', 'git', 'gh', 'docker', 'op', 'sudo', 'apt-get', 'dnf', 'yum', 'pacman', 'zypper', 'apk']
+  const names = ['node', 'npm', 'tmux', 'claude', 'codex', 'brew', 'port', 'curl', 'jq', 'git', 'gh', 'docker', 'op', 'sudo', 'apt-get', 'dnf', 'yum', 'pacman', 'zypper', 'apk']
   const tools = Object.fromEntries(await Promise.all(names.map(async name => [name, await findExecutable(name, env, config[`${name}Path`] || '')])))
   const candidates = config.nodePath ? [tools.node] : [
     ...(config.provider === 'codex' ? [tools.codex, tools.claude] : [tools.claude, tools.codex]).filter(Boolean).map(p => path.join(path.dirname(p), 'node')),
@@ -136,6 +180,8 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
     if (result.ok) tmuxVersion = result.stdout.trim()
     else tools.tmux = null
   }
+  const selectedRig = await selectRig(config, env, tools.node, execute)
+  tools.rig = selectedRig.rig
   let rigVersion = null
   let sqlite = { status: 'unavailable', detail: 'Install OpenRig with the selected Node first.' }
   if (tools.rig && tools.node) {
@@ -158,7 +204,7 @@ export async function discover(config, { baseEnv = process.env, execute = run, p
   }
   const installed = Boolean(tools.node && tools.tmux && rigVersion && sqlite.status === 'ready')
   return {
-    platform, arch, config, nodes, tools, rigVersion, tmuxVersion, sqlite, providers,
+    platform, arch, config, nodes, tools, rigSource: tools.rig ? selectedRig.source : null, rigVersion, tmuxVersion, sqlite, providers,
     stage: !installed ? 'dependencies-missing' : !providers.length ? 'installed-agent-deferred' : providers.every(p => p.status === 'authenticated') ? 'ready' : 'agent-setup-required',
     installed, ready: installed && providers.length > 0 && providers.every(p => p.status === 'authenticated')
   }

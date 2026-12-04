@@ -23,7 +23,7 @@
     }
   },
   "inputs": {
-    "package-lock.json": "349d918fe8f34da3234ec8a0cb5779e4dd27fd1c8d1062f590321f90463f335c",
+    "package-lock.json": "7c342feb872b4c5b3773abd50225218f38d135e30cc9b46af4c03d5ca31fc463",
     "scripts/build-visualizer.mjs": "d3dac48fbf8591918f6746418fd4ae91039ef1f86b1bdc9eed2f10aa62d50895",
     "scripts/visualizer-inputs.mjs": "a250ab90f108e80e0ecba5614b261e4635a057e00e4fc036da9613da19c064c0",
     "src/example-story.mjs": "a384d642674d6becf1df0a7054038fdb43c5d5c37ed669f224e1f06a161d5f2f",

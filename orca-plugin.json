@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "openrig-for-orca",
   "name": "OpenRig for Orca",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Inspect tmux-backed OpenRig agent fleets, follow live sessions, and review team operations from an Orca sidebar.",
   "author": {
     "name": "Hyein Cho",

@@ -13,7 +13,9 @@ test('shipping stage allowlists runtime files and excludes development/local sta
   try {
     await stagePlugin(destination)
     const files = await readdir(destination)
-    assert.deepEqual(files.sort(), ['LICENSE', 'README.md', 'SECURITY.md', 'SPEC.md', 'docs', 'orca-plugin.json', 'src'])
+    assert.deepEqual(files.sort(), ['LICENSE', 'README.md', 'SECURITY.md', 'SPEC.md', 'docs', 'managed-runtime', 'orca-plugin.json', 'src'])
+    assert.deepEqual((await readdir(path.join(destination, 'managed-runtime'))).sort(), ['package-lock.json', 'package.json'])
+    assert.equal(await readFile(path.join(destination, 'managed-runtime', 'package-lock.json'), 'utf8'), await readFile(new URL('../managed-runtime/package-lock.json', import.meta.url), 'utf8'))
     assert.deepEqual((await readdir(path.join(destination, 'src'))).sort(), ['action-files.mjs', 'daemon-start.mjs', 'example-story.mjs', 'examples.mjs', 'fx-live-source.mjs', 'launch-review.mjs', 'native-read.mjs', 'pi-live-session.ts', 'pi-live-source.mjs', 'pi-live-tail.ts', 'pi-live.css', 'pi-session-native.mjs', 'plans.mjs', 'plugin.css', 'pod-inventory.mjs', 'pod-relations.mjs', 'pods.mjs', 'protocol.ts', 'report-preview.mjs', 'runtime.mjs', 'seat-instructions.mjs', 'seat-reports.mjs', 'seat-tasks.mjs', 'task-files.mjs', 'terminal-receipt.mjs', 'topology.css', 'topology.html', 'tui-console.mjs', 'user-report-projection.mjs', 'user-reports.mjs', 'visualizer', 'worker.ts', 'workspace-labels.mjs'])
     const manifest = JSON.parse(await readFile(path.join(destination, 'orca-plugin.json'), 'utf8'))
     const license = await readFile(new URL('../LICENSE', import.meta.url), 'utf8')

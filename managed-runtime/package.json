@@ -1,0 +1,7 @@
+{
+  "name": "openrig-for-orca-managed-runtime",
+  "private": true,
+  "dependencies": {
+    "@openrig/cli": "0.7.13"
+  }
+}

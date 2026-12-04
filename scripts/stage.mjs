@@ -27,6 +27,9 @@ export async function stagePlugin(destination) {
   await mkdir(path.join(destination, 'src'))
   for (const file of ['orca-plugin.json', 'README.md', 'SPEC.md', 'LICENSE', 'SECURITY.md']) await cp(path.join(source, file), path.join(destination, file))
   for (const file of runtimeFiles) await cp(path.join(source, 'src', file), path.join(destination, 'src', file))
+  // The managed OpenRig install runs npm ci against this exact lockfile.
+  await mkdir(path.join(destination, 'managed-runtime'))
+  for (const file of ['package.json', 'package-lock.json']) await cp(path.join(source, 'managed-runtime', file), path.join(destination, 'managed-runtime', file))
   for (const file of ['topology.html', 'topology.css', 'plugin.css', 'pi-live.css']) await cp(path.join(source, 'src', file), path.join(destination, 'src', file))
   const assetsRoot = await realpath(path.join(source, 'src', 'visualizer'))
   const assetsFile = path.join(assetsRoot, 'assets.json')

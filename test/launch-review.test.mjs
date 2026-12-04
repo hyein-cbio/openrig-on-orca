@@ -7,7 +7,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { prepareLaunchReview, reviewDisplay, stageLaunchProgram } from '../src/launch-review.mjs'
 import { buildPlan } from '../src/plans.mjs'
-import { configFrom } from '../src/runtime.mjs'
+import { configFrom, LAUNCH_REVIEW_VERSIONS } from '../src/runtime.mjs'
 
 const inspectionFor = hash => ({
   archiveHash: hash, digestValid: true, integrityResult: { passed: true },
@@ -19,14 +19,14 @@ const inspectionFor = hash => ({
     unknownBeforeLaunch: [{ subject: 'native settings', reason: 'Not verified before launch' }]
   }
 })
-async function fixture(previewStatus = 'planned') {
+async function fixture(previewStatus = 'planned', rigVersion = '0.7.13') {
   const root = await mkdtemp(path.join(tmpdir(), 'orca-launch-test-'))
   const source = path.join(root, 'source'); await mkdir(source)
   const spec = path.join(source, 'rig.yaml'), role = path.join(source, 'role.md'), applied = path.join(root, 'applied.json'), rig = path.join(root, 'rig.mjs')
   await writeFile(spec, JSON.stringify({ permissions: 'reviewed' })); await writeFile(role, 'reviewed role')
   await writeFile(rig, `import fs from 'node:fs';const args=process.argv.slice(2);if(args.includes('--plan'))console.log(JSON.stringify({status:${JSON.stringify(previewStatus)}}));else fs.writeFileSync(${JSON.stringify(applied)},fs.readFileSync(args[1]));`)
   const config = configFrom({ root: path.join(root, 'private'), provider: 'claude' })
-  const snapshot = { rigVersion: '0.7.13', tools: { rig, node: process.execPath } }
+  const snapshot = { rigVersion, tools: { rig, node: process.execPath } }
   const execute = async (file, args) => {
     const archive = args.includes('create') ? args[args.indexOf('--output') + 1] : args.at(-2)
     if (args.includes('create')) {
@@ -54,6 +54,22 @@ async function runReview(f, onPrompt, answers = 'ACCEPT UNVERIFIED SETTINGS\nLAU
   const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
   return { code, output }
 }
+
+test('frozen launch review accepts only audited OpenRig versions', async () => {
+  for (const version of LAUNCH_REVIEW_VERSIONS) {
+    const f = await fixture('planned', `${version} (build)`)
+    try { assert.ok(f.review.hash) } finally { await rm(f.root, { recursive: true, force: true }) }
+  }
+  const root = await mkdtemp(path.join(tmpdir(), 'orca-launch-version-'))
+  try {
+    const spec = path.join(root, 'rig.yaml'); await writeFile(spec, '{}')
+    const config = configFrom({ root: path.join(root, 'private'), provider: 'claude' })
+    for (const version of ['0.7.12', '0.7.27 (6ecc7cef)', '0.7.29', '']) {
+      await assert.rejects(prepareLaunchReview(spec, root, config, { rigVersion: version, tools: {} },
+        { execute: async () => { throw new Error('no OpenRig command may run') } }), { code: 'unsupported_launch_review' }, version || 'unknown version')
+    }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 test('execution uses frozen spec and referenced role bytes even when the originals change after preview', async () => {
   const f = await fixture()

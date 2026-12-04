@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { absolute, environment, fail, OPENRIG_VERSION, rigInvocation, run } from './runtime.mjs'
+import { absolute, environment, fail, LAUNCH_REVIEW_VERSIONS, rigInvocation, run } from './runtime.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const parse = result => {
@@ -44,7 +44,7 @@ export function reviewDisplay(inspection, cwd, archiveHash) {
 export async function prepareLaunchReview(spec, cwd, config, snapshot, { execute = run, baseEnv = process.env, signal } = {}) {
   absolute(spec, 'spec')
   if (!/\.ya?ml$/i.test(spec) || !(await stat(spec)).isFile()) throw fail('invalid_spec', 'Verified launches require an existing absolute local YAML spec')
-  if (String(snapshot.rigVersion || '').split(' ')[0] !== OPENRIG_VERSION) throw fail('unsupported_launch_review', `Frozen launch review requires OpenRig ${OPENRIG_VERSION}`)
+  if (!LAUNCH_REVIEW_VERSIONS.includes(String(snapshot.rigVersion || '').split(' ')[0])) throw fail('unsupported_launch_review', `Frozen launch review requires OpenRig ${LAUNCH_REVIEW_VERSIONS.join(' or ')}`)
   const parent = path.join(config.root, 'launches')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const directory = await mkdtemp(path.join(parent, 'review-'))
