@@ -1,6 +1,6 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { configFrom, OPENRIG_VERSION } from '../src/runtime.mjs'
+import { configFrom, LAUNCH_REVIEW_VERSIONS, OPENRIG_VERSION } from '../src/runtime.mjs'
 
 export function sandboxConfig(root, { install = false, rigPath, daemonPort, nodePath = process.execPath }) {
   const data = path.join(root, 'data')
@@ -105,7 +105,7 @@ export const LIVE_CHECKS = ['runtime-verified', 'daemon-opened', 'daemon-no-agen
 export function assertLiveReport(report, { install = false, nodeVersion = 'v22.23.4', rigVersion = OPENRIG_VERSION } = {}) {
   if (report.exitCode !== 0 || report.error) throw new Error('Live suite did not succeed')
   const frozenChecks = ['frozen-launch-review', 'frozen-terminal-launch']
-  const compatibilityChecks = rigVersion === OPENRIG_VERSION ? LIVE_CHECKS
+  const compatibilityChecks = LAUNCH_REVIEW_VERSIONS.includes(String(rigVersion || '').split(' ')[0]) ? LIVE_CHECKS
     : [...LIVE_CHECKS.filter(id => !frozenChecks.includes(id)), 'frozen-launch-version-guard']
   const required = [...compatibilityChecks, ...(install ? ['install-opened', 'first-install'] : [])]
   for (const id of required) if (report.checks.filter(check => check.id === id).length !== 1) throw new Error(`Missing or duplicate live check: ${id}`)
