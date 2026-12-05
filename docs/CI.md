@@ -26,8 +26,8 @@ PRs and pushes to `main` run three CircleCI jobs on Xcode 26.4.1 / m4pro.medium.
 | Job | Node | When | Scope |
 |---|---|---|---|
 | macos-secret-scan | 22.23.4 | Always | Pinned Gitleaks history/candidate gate and location-only findings |
-| macos-orca-live-node22 | 22.23.4 | Always | Core, Orca plugin checks, staging, private first install, SQLite, and example lifecycle |
-| macos-orca-live-node26-latest | Rolling stable 26.x | Always | Same live checks |
+| macos-orca-live-node22 | 22.23.4 | Always | Core, Orca plugin checks, staging, private first install, SQLite, and example lifecycle; see PR selection below |
+| macos-orca-live-node26-latest | Rolling stable 26.x | Always | Same default checks; see PR selection below |
 | macos-core-node22 | 22.23.4 | Full only | Core regressions and shipping allowlist |
 | macos-core-node24 | 24.22.1 | Full only | Same core checks |
 | macos-orca-live-node24 | 24.22.1 | Full only | Same live checks |
@@ -35,7 +35,7 @@ PRs and pushes to `main` run three CircleCI jobs on Xcode 26.4.1 / m4pro.medium.
 | macos-orca-live-node26-patch | 26.13.1 | Full only | Same live checks |
 | macos-orca-live-latest-rig-node-* | All five Node versions above | Full only | Live checks with the latest stable OpenRig |
 
-Run the full compatibility matrix when adopting a new major version of Node, OpenRig, or Orca. The `macos-compatibility` workflow replaces `macos-validation` for that run. It is not scheduled and does not run automatically on PRs or pushes. In CircleCI, select the pipeline and branch under **Trigger Pipeline**, then use **Add Parameters** to set the Boolean `full-compatibility` parameter to `true`. For this project's CLI:
+Node 26's rolling patch and the official OpenRig `latest` tag can change without a repository diff. Use the full compatibility matrix to verify those external versions, and when adopting a new major version of Node, OpenRig, or Orca. The `macos-compatibility` workflow replaces `macos-validation` for that run. It is not scheduled and does not run automatically on PRs or pushes. In CircleCI, select the pipeline and branch under **Trigger Pipeline**, then use **Add Parameters** to set the Boolean `full-compatibility` parameter to `true`. For this project's CLI:
 
 ```sh
 circleci pipeline run \
@@ -52,6 +52,18 @@ All core and live jobs require `macos-secret-scan` to pass. Gitleaks 8.24.3 is d
 
 The config pins `circleci/node@7.2.1`. Only npm downloads are cached, keyed by macOS/ARM64/Node/lockfile. Profiles, accounts, app runtime state and native SQLite installations are not cached across jobs.
 
+## Incremental PR validation
+
+The two default live jobs run in **observe** mode on PRs: they compute a candidate plan but still run every core test and the full live workload. Review each job's `ci-results/orca/summary.json` (also printed in the job log): `selection` records the event base/head, actual and expected checkout, merge base and compared SHA ranges, changed paths, selected tests/steps, omission candidates, fallback reason if any, and the plan actually used. The top-level `steps` records completed steps and their outcomes.
+
+After reviewing representative observations, set `OPENRIG_CI_PR_MODE=apply` under **Project Settings → Environment Variables** in CircleCI. Remove it or set it to `observe` to restore full execution while collecting plans. This setting only affects the two default PR live jobs. `main`, manual runs, `full-compatibility=true`, and the separate full-history and working-tree secret gate are unchanged.
+
+- Explicitly listed prose and static media use repository text checks. Shipped docs also run package/staging tests and stage on both lanes; Node 22 additionally inspects the staged plugin with the pinned Orca CLI, without launching the live sandbox.
+- UI and visualizer changes run affected core tests on both lanes. Node 22 also checks generated asset integrity during staging, runs type and plugin checks, and runs the Orca live sandbox. The reduced Orca test invocation is scoped to `src/`, so Orca does not rediscover all core tests under `test/`. Node 26 runs only the selected core tests (including package/asset integrity tests) unless another change adds checks.
+- Runtime, worker, protocol, installation and CI code, manifests or lockfiles, and shared UI/runtime modules keep both live jobs at full coverage. Mixed changes combine their required checks; unknown paths or dependencies also fall back to full execution.
+
+`ci/pr-impact.mjs` holds the reviewed path and test mapping. Update it when adding a dependency, including indirect file reads, fixtures, or generated assets. Executable examples are not prose. The selector uses the existing visualizer source list and the asset inventories from the actual compared revisions. It compares the PR merge base to the head, and for a verified two-parent merge checkout also compares the event base to that checkout. Both sides of a rename and deleted paths contribute. Missing or ambiguous history, checkout mismatch, or comparison errors never produce a reduced plan.
+
 ## Pinned Orca bootstrap
 
 `ci/settings.mjs` pins:
@@ -62,7 +74,7 @@ The config pins `circleci/node@7.2.1`. Only npm downloads are cached, keyed by m
 
 `ci/bootstrap-orca.mjs` verifies the DMG hash **before mounting**, copies the app into a disposable user-owned directory, verifies its code signature and publisher, checks its CLI version, and detaches the DMG. It never replaces `/Applications/Orca.app`, installs a latest cask, or disables Gatekeeper/SIP. The runner records its owned download directory and removes it in `finally` after success or failure. An externally supplied `--orca-cli` path is not owned and is never removed.
 
-tmux is mandatory, not an optional or skipped live dependency. `ci/ensure-tmux.mjs --install` reuses a working installation or explicitly installs it with the disposable VM's Homebrew. Automatic installation is restricted to macOS ARM64 with `CIRCLECI=true`; ordinary tests and developer verify-only runs never install software. The worker independently repeats the verify-only preflight before dependencies or Orca startup and records `tmux-preflight` in JUnit/logs and the binary/version in its summary. Standard Homebrew directories are appended without shadowing the selected Node installation.
+tmux is mandatory whenever the plan runs the live sandbox. In those CircleCI jobs, the worker calls `ci/ensure-tmux.mjs --install` to reuse a working installation or install it with the disposable VM's Homebrew. Automatic installation is restricted to macOS ARM64 with `CIRCLECI=true`; ordinary tests and developer verify-only runs never install software. The worker independently repeats the verify-only preflight before dependencies or Orca startup and records `tmux-preflight` in JUnit/logs and the binary/version in its summary. Standard Homebrew directories are appended without shadowing the selected Node installation.
 
 Readiness requires `tmux -V`, a detached session and a verified session name on a short task-owned private socket, followed by server cleanup. The probe uses `-f /dev/null`, removes inherited tmux identity and never targets the default/personal server. Missing binaries, broken execution, session failures, interrupted installations and cleanup failures block live execution.
 

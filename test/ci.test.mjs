@@ -87,7 +87,7 @@ test('onboarding uses a fresh-profile migration seed with telemetry disabled, no
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 test('CI forwards an allowlist, not credentials or local Orca account/runtime identities', () => {
-  const env = cleanCiEnvironment({ PATH: '/bin', HOME: '/tmp/home', NPM_CONFIG_CACHE: '/tmp/cache', CIRCLE_TOKEN: 'secret', SSH_AUTH_SOCK: '/socket', CODEX_HOME: '/private', ORCA_RUNTIME_SOURCE_ID: 'wrong', OPENAI_API_KEY: 'secret', NODE_OPTIONS: 'unsafe', ORCA_CLI_COMMAND: '/test/orca' })
+  const env = cleanCiEnvironment({ PATH: '/bin', HOME: '/tmp/home', NPM_CONFIG_CACHE: '/tmp/cache', CIRCLE_TOKEN: 'secret', SSH_AUTH_SOCK: '/socket', CODEX_HOME: '/private', ORCA_RUNTIME_SOURCE_ID: 'wrong', OPENAI_API_KEY: 'secret', NODE_OPTIONS: 'unsafe', ORCA_CLI_COMMAND: '/test/orca', OPENRIG_CI_PR_MODE: 'apply', OPENRIG_CI_PR_BASE: 'a'.repeat(40) })
   assert.deepEqual(env, { PATH: '/bin', HOME: '/tmp/home', NPM_CONFIG_CACHE: '/tmp/cache', ORCA_CLI_COMMAND: '/test/orca', CI: 'true' })
 })
 test('live reports prove the selected runtime as well as lifecycle, capture and cleanup', () => {
@@ -165,7 +165,6 @@ test('CircleCI uses managed macOS, pinned versions and no credential context or 
   for (const pin of ['26.4.1', 'm4pro.medium', 'circleci/node@7.2.1', '22.23.4', '24.22.1']) assert.ok(config.includes(pin))
   assert.doesNotMatch(config, /self-hosted|context:|pull_request_target|automatic_reruns/)
   assert.match(config, /store_test_results/); assert.match(config, /store_artifacts/)
-  assert.match(config, /node ci\/ensure-tmux\.mjs --install/)
   assert.doesNotMatch(config, /command -v tmux.*\|\| brew install/)
   const { workflows, jobs, parameters } = parse(config)
   const smoke = workflows['macos-validation']
@@ -199,7 +198,19 @@ test('CircleCI uses managed macOS, pinned versions and no credential context or 
   assert.ok(supported.every(job => !job['rig-version'] || job['rig-version'] === 'supported'))
   const steps = jobs['orca-live'].steps
   assert.equal(steps[0].prepare['node-version'], '<< parameters.node-version >>')
-  assert.ok(steps.some(step => step.run?.command.includes("--suite orca --node-version '<< parameters.node-version >>'")))
+  const validation = steps.find(step => step.run?.command.includes("--suite orca --node-version '<< parameters.node-version >>'")).run
+  assert.match(validation.command, / --install-tmux$/)
+  assert.deepEqual(validation.environment, {
+    OPENRIG_CI_EVENT: '<< pipeline.event.name >>',
+    OPENRIG_CI_PR_BASE: '<< pipeline.event.github.pull_request.base.sha >>',
+    OPENRIG_CI_PR_HEAD: '<< pipeline.event.github.pull_request.head.sha >>',
+    OPENRIG_CI_CHECKOUT: '<< pipeline.git.revision >>',
+  })
+  assert.deepEqual(jobs.secrets.steps.slice(0, 2).map(step => step.prepare ?? step.run.command), [
+    { 'node-version': '22.23.4' }, 'node ci/check-secrets.mjs --bootstrap',
+  ])
+  assert.deepEqual(jobs.secrets.steps[2].store_artifacts, { path: 'ci-results/secrets', destination: 'secret-scan' })
+  assert.deepEqual(parse(config).commands.prepare.steps[0].checkout, { method: 'full' })
 })
 test('cleanup waits on macOS exit transitions but never treats an unrelated live PID as owned', () => {
   assert.equal(processSampleState('', ['/test']), 'gone')

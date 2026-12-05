@@ -55,6 +55,56 @@ export async function cleanupRunnerDownload(directory, summary, remove = rm) {
   } catch (error) { recordRunnerFailure(summary, error, 'bootstrap-cleanup') }
 }
 
+function plannedSteps({ live, packaging, inspect, installTmux, rigTarget, scopedTests = false }) {
+  return [
+    'source-secrets',
+    ...(live ? [...(installTmux ? ['tmux-install'] : []), 'tmux-preflight'] : []),
+    'dependencies', 'core-tests',
+    ...(live || inspect ? ['orca-version'] : []),
+    ...(live ? ['orca-types', 'typecheck', scopedTests ? 'plugin-worker-tests' : 'plugin-tests', 'plugin-check'] : []),
+    ...(live || packaging ? ['stage'] : []),
+    ...(live || inspect ? ['inspect'] : []),
+    ...(live ? [...(rigTarget === 'latest' ? ['openrig-latest-install'] : []), 'sandbox'] : []),
+    'tracked-clean',
+  ]
+}
+
+export async function planCi({ suite, version, rigTarget, installTmux, tests, checkout, cwd, env, metadata = process.env,
+  select = async options => (await import('./pr-impact.mjs')).selectPrImpact(options),
+}) {
+  const all = { tests, steps: plannedSteps({ live: suite === 'orca', installTmux, rigTarget }) }
+  if (metadata.OPENRIG_CI_EVENT !== 'pull_request' || suite !== 'orca' || rigTarget !== 'supported' ||
+      ![NODES[0], '26'].includes(version)) return { mode: 'full', executed: all }
+
+  const mode = metadata.OPENRIG_CI_PR_MODE || 'observe'
+  const base = metadata.OPENRIG_CI_PR_BASE, head = metadata.OPENRIG_CI_PR_HEAD
+  const expectedCheckout = metadata.OPENRIG_CI_CHECKOUT
+  const validSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) ? value : null
+  const comparison = { base: validSha(base), head: validSha(head), expectedCheckout: validSha(expectedCheckout), checkout: validSha(checkout) }
+  let impact, selected
+  try {
+    impact = !['observe', 'apply'].includes(mode) ? { reason: 'invalid-pr-mode' }
+      : await select({ base, head, expectedCheckout, checkout, tests, cwd, env })
+    const node22 = version === NODES[0]
+    selected = impact.reason ? all : {
+      tests: impact.tests,
+      steps: plannedSteps({ live: node22 && impact.ui, packaging: impact.packaging,
+        inspect: node22 && impact.packaging, installTmux, rigTarget, scopedTests: true }),
+    }
+    if (!selected.tests.length || !selected.tests.every(file => tests.includes(file))) throw new Error('Invalid selected tests')
+  } catch {
+    impact = { reason: 'selector-error' }
+    selected = all
+  }
+  return {
+    mode: ['observe', 'apply'].includes(mode) ? mode : 'full', comparison: impact.comparison ?? comparison,
+    paths: impact.paths ?? [], fallbackReason: impact.reason ?? null, ...(impact.details ? { details: impact.details } : {}),
+    selected,
+    omitted: { tests: tests.filter(file => !selected.tests.includes(file)), steps: all.steps.filter(step => !selected.steps.includes(step)) },
+    executed: mode === 'apply' ? selected : all,
+  }
+}
+
 export async function runCi(argv) {
   const suite = optionValue(argv, '--suite'), version = optionValue(argv, '--node-version')
   const rigTarget = optionValue(argv, '--rig-version') ?? 'supported'
@@ -81,16 +131,22 @@ export async function runCi(argv) {
     if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('CircleCI worker requires a managed macOS ARM64 VM')
     if (process.getuid?.() === 0) throw new Error('Run the CI worker as an unprivileged user')
     summary.source = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root, env })).stdout.trim()
+    const tests = (await readdir(path.join(root, 'test'))).filter(p => p.endsWith('.test.mjs')).sort().map(p => `test/${p}`)
+    const installTmux = argv.includes('--install-tmux') && process.env.CIRCLECI === 'true'
+    summary.selection = await planCi({ suite, version, rigTarget, installTmux, tests, checkout: summary.source, cwd: root, env })
+    const runs = name => summary.selection.executed.steps.includes(name)
     await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
-    if (suite === 'orca') {
+    if (runs('tmux-install')) {
+      await step('tmux-install', process.execPath, ['ci/ensure-tmux.mjs', '--install'], { env: { ...env, CIRCLECI: 'true' } })
+    }
+    if (runs('tmux-preflight')) {
       summary.tmux = JSON.parse(await step('tmux-preflight', process.execPath, ['ci/ensure-tmux.mjs']))
       env.PATH = [env.PATH, path.dirname(summary.tmux.path)].filter(Boolean).join(path.delimiter)
     }
     const op = await findExecutable('op', env)
     await step('dependencies', op || 'npm', op ? ['plugin', 'run', '--', 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'] : ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
-    const tests = (await readdir(path.join(root, 'test'))).filter(p => p.endsWith('.test.mjs')).sort().map(p => `test/${p}`)
-    await step('core-tests', process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=./ci/junit-reporter.mjs', `--test-reporter-destination=${path.join(reports, `${suite}-core.xml`)}`, ...tests])
-    if (suite === 'orca') {
+    await step('core-tests', process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=./ci/junit-reporter.mjs', `--test-reporter-destination=${path.join(reports, `${suite}-core.xml`)}`, ...summary.selection.executed.tests])
+    if (runs('orca-version')) {
       const provided = optionValue(argv, '--orca-cli')
       if (provided) env.ORCA_CLI_COMMAND = path.resolve(provided)
       else {
@@ -98,16 +154,25 @@ export async function runCi(argv) {
         env.ORCA_CLI_COMMAND = installed.cli
         summary.bootstrap = { version: installed.version, sha256: installed.sha256, teamId: installed.teamId }
       }
-      const cli = env.ORCA_CLI_COMMAND
-      const actual = (await step('orca-version', cli, ['--version'])).trim()
+      const actual = (await step('orca-version', env.ORCA_CLI_COMMAND, ['--version'])).trim()
       if (actual !== ORCA.version) throw new Error('Orca CLI version differs from compatibility pin')
+    }
+    const cli = env.ORCA_CLI_COMMAND
+    if (runs('plugin-check')) {
       await step('orca-types', cli, ['plugin', 'types', root, '--json'])
       await step('typecheck', process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', '.'])
-      await step('plugin-tests', cli, ['plugin', 'test', root, '--json'])
+      // Orca recursively finds *.test.mjs too. A root invocation would rerun all
+      // core tests and defeat selection; src retains the Orca-loaded worker tests.
+      const scopedTests = runs('plugin-worker-tests')
+      await step(scopedTests ? 'plugin-worker-tests' : 'plugin-tests', cli, ['plugin', 'test', scopedTests ? path.join(root, 'src') : root, '--json'])
       const checked = JSON.parse(await step('plugin-check', cli, ['plugin', 'check', root, '--json']))
       if (!checked.ok || !checked.result.panels.every(p => !p.issues.length && !p.warnings.length)) throw new Error('Plugin panel check is incomplete or contains warnings')
-      const staged = JSON.parse(await step('stage', process.execPath, ['scripts/stage.mjs']))
-      await step('inspect', cli, ['plugin', 'inspect', staged.path, '--json'])
+    }
+    if (runs('stage')) {
+      const staged = JSON.parse(await step('stage', process.execPath, ['scripts/stage.mjs', path.join(await downloads(), 'stage')]))
+      if (runs('inspect')) await step('inspect', cli, ['plugin', 'inspect', staged.path, '--json'])
+    }
+    if (runs('sandbox')) {
       const install = rigTarget === 'supported'
       const rigVersion = install ? OPENRIG_VERSION : await resolveLatestRigVersion()
       summary.rig = { target: rigTarget, expectedVersion: rigVersion }
