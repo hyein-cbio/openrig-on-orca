@@ -17,7 +17,7 @@ const graph = (...targets) => ({ tasks: { tasks: Object.fromEntries(targets.map(
 const cleanAudit = { metadata: { vulnerabilities: { total: 0 } } }
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
 
-function fakeCommands(t, { audit = cleanAudit, taskGraph = graph('check-language'), fail } = {}) {
+function fakeCommands(t, { audit = cleanAudit, taskGraph = graph('check-language'), version = '24.1.1', fail } = {}) {
   const calls = []
   t.after(async () => {
     for (const workspace of new Set(calls.map(call => call.cwd))) await assert.rejects(access(workspace), { code: 'ENOENT' })
@@ -27,7 +27,7 @@ function fakeCommands(t, { audit = cleanAudit, taskGraph = graph('check-language
     calls.push({ file, args, kind, ...options })
     if (kind === fail) throw new Error('DO_NOT_FORWARD_DIAGNOSTICS')
     if (kind === 'install') {
-      await writeFile(path.join(options.cwd, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/nx': { version: '24.1.1' } } }))
+      await writeFile(path.join(options.cwd, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/nx': { version } } }))
       const catalog = await readJson(path.join(options.cwd, 'nx.json'))
       assert.ok(catalog.namedInputs.reviewedShared.includes('{workspaceRoot}/docs/CI.md'))
       const manifest = await readJson(path.join(options.cwd, 'package.json'))
@@ -63,6 +63,7 @@ test('Nx gets vetted paths verbatim in an audited disposable catalog with a clea
 test('Nx does not start if install or audit fails, and invalid graph evidence is not trusted', async t => {
   for (const [options, reason, expected] of [
     [{ fail: 'install' }, 'nx-install-failed', ['install']],
+    [{ version: '25.0.0-rc.1' }, 'nx-install-failed', ['install']],
     [{ fail: 'audit' }, 'nx-audit-failed', ['install', 'audit']],
     [{ audit: { metadata: { vulnerabilities: { total: 1 } } } }, 'nx-audit-failed', ['install', 'audit']],
     [{ audit: {} }, 'nx-audit-failed', ['install', 'audit']],
@@ -109,6 +110,48 @@ test('Nx failures, cleanup errors, and incomplete graphs fail closed to the full
   }
 })
 
+test('default apply requires every path-specific consumer even in a mixed graph', async t => {
+  const cases = [
+    ['src/plugin-client.mjs', ['check-refresh', 'check-plugin-state']],
+    ['src/plugin-state.mjs', ['check-refresh', 'check-plugin-state']],
+    ['src/refresh-loop.mjs', ['check-refresh', 'check-plugin-state', 'check-refresh-loop']],
+    ['src/workspace-labels.mjs', ['check-workspace-labels']],
+    ['test/refresh-clock.mjs', ['check-refresh', 'check-refresh-loop']],
+    ['test/topology-client-fixture.mjs', ['check-topology-client']],
+    ['test/compile-topology-fixture.mjs', ['check-topology-client']],
+    ['test/fixtures/apple-silicon-baseline.json', ['check-baseline-fixture']],
+  ]
+  for (const [file, consumers] of cases) await t.test(file, async t => {
+    const visualizer = file.startsWith('src/')
+    const paths = ['docs/CI.md', file]
+    const scopes = { shippedDocs: true, visualizer, sharedBaseline: true }
+    const required = ['check-language', 'check-package', 'check-shipped-docs', 'check-intel-baseline',
+      ...(visualizer ? ['check-orca-live', 'check-topology-client', 'check-visualizer'] : []), ...consumers]
+    for (const omitted of [null, ...consumers]) {
+      const taskGraph = graph(...required.filter(target => target !== omitted))
+      const { execute } = fakeCommands(t, { taskGraph, version: '25.0.0' }) // Simulate a future release.
+      const selection = await planCi({ ...prCell, readPaths: async () => ({ paths, scopes }),
+        affected: options => affectedPlan({ ...options, execute }) })
+      assert.equal(selection.nx.version, '25.0.0')
+      assert.equal(selection.mode, omitted ? 'full' : 'apply', omitted)
+      assert.equal(selection.fallbackReason, omitted ? 'nx-incomplete-plan' : null, omitted)
+      assert.deepEqual(selection.executed.tests, omitted ? tests : selection.nx.tests)
+      assert.ok(selection.executed.steps.includes('source-secrets'))
+      if (omitted) assert.ok(selection.executed.steps.includes('sandbox'))
+    }
+  })
+})
+
+test('an unrecognized graph shape from a newer Nx release falls back to full validation', async t => {
+  const { execute } = fakeCommands(t, { version: '25.0.0', taskGraph: { tasks: [] } })
+  const selection = await planCi({ ...prCell, readPaths: async () => ({ paths: ['AGENTS.md'], scopes: {} }),
+    affected: options => affectedPlan({ ...options, execute }) })
+  assert.equal(selection.nx.version, '25.0.0')
+  assert.equal(selection.fallbackReason, 'nx-graph-failed')
+  assert.equal(selection.mode, 'full')
+  assert.deepEqual(selection.executed.tests, tests)
+})
+
 test('configured full mode and guarded changes do not install or run Nx', async () => {
   let calls = 0
   const affected = () => { calls++ }
@@ -127,6 +170,8 @@ test('installed nx@latest distinguishes shipped docs, UI, and transitive fixture
   const cases = [
     ['docs only', ['README.md'], ['check-language', 'check-package', 'check-shipped-docs']],
     ['visualizer only', ['src/plugin.css'], visualizer],
+    ['refresh loop', ['src/refresh-loop.mjs'], [...visualizer, 'check-plugin-state', 'check-refresh', 'check-refresh-loop'].sort()],
+    ['indirect compiler fixture', ['test/compile-topology-fixture.mjs'], ['check-language', 'check-topology-client']],
     ['mixed docs, removed asset, and fixture', ['docs/CI.md', 'src/visualizer/removed chunk.mjs', 'test/refresh-clock.mjs'],
       [...visualizer, 'check-refresh', 'check-refresh-loop', 'check-shipped-docs'].sort()],
   ]

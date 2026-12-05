@@ -109,7 +109,8 @@ test('mixed changes take the union of UI, packaging, direct imports and transiti
   const affected = async ({ paths }) => {
     assert.deepEqual(paths, ['docs/CI.md', 'src/refresh-loop.mjs', baseline, 'test/refresh-clock.mjs'])
     return nx(['auto-refresh', 'intel-mac', 'plugin-state', 'refresh-loop', 'secrets', 'stage', 'topology', 'topology-client', 'topology-view'],
-      [...new Set([...docsPick.targets.slice(1), ...uiPick.targets.slice(1), 'check-refresh', 'check-baseline-fixture'])])
+      [...new Set([...docsPick.targets.slice(1), ...uiPick.targets.slice(1), 'check-refresh', 'check-plugin-state',
+        'check-refresh-loop', 'check-baseline-fixture'])])
   }
   const rolling = await planCi(f.options({ version: node26, affected }))
   assert.equal(rolling.fallbackReason, null)
@@ -148,6 +149,31 @@ test('deletions and both sides of a rename contribute dependency and full-run ru
   const renamed = await planCi(f.options({ overrides: { OPENRIG_CI_PR_BASE: f.git('rev-parse', 'HEAD^').trim() } }))
   assert.deepEqual(renamed.paths, ['SPEC.md', 'src/example-story.mjs'])
   assert.equal(renamed.fallbackReason, 'full-validation-path')
+})
+
+test('a fixture rename needs consumers of both names, and a deleted fixture still needs its consumer', async t => {
+  const f = await fixture(t)
+  const clock = 'test/refresh-clock.mjs', compiler = 'test/compile-topology-fixture.mjs'
+  await f.put(clock, 'fixture\n')
+  const base = f.commit()
+  await f.move(clock, compiler)
+  const renamed = f.commit()
+  const clockOnly = nx(['auto-refresh', 'refresh-loop'], ['check-refresh', 'check-refresh-loop'])
+  const compilerOnly = nx(['topology-client'], ['check-topology-client'])
+  const both = nx(['auto-refresh', 'refresh-loop', 'topology-client'], ['check-refresh', 'check-refresh-loop', 'check-topology-client'])
+  for (const pick of [clockOnly, compilerOnly, both]) {
+    const plan = await planCi(f.options({ overrides: { OPENRIG_CI_PR_BASE: base }, affected: async () => pick }))
+    assert.deepEqual(plan.paths, [compiler, clock])
+    assert.equal(plan.fallbackReason, pick === both ? null : 'nx-incomplete-plan')
+    assert.deepEqual(plan.executed.tests, pick === both ? both.tests : tests)
+  }
+  await f.remove(compiler)
+  await f.put('README.md', 'updated docs\n')
+  f.commit()
+  const deleted = await planCi(f.options({ overrides: { OPENRIG_CI_PR_BASE: renamed } }))
+  assert.deepEqual(deleted.paths, ['README.md', compiler])
+  assert.equal(deleted.fallbackReason, 'nx-incomplete-plan')
+  assert.deepEqual(deleted.executed.tests, tests)
 })
 
 test('diverged base uses PR merge-base, and exact merge checkout also includes merge-only changes', async t => {

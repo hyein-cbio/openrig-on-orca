@@ -11,6 +11,20 @@ const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
 const baseline = 'test/fixtures/apple-silicon-baseline.json'
 const sorted = values => [...new Set(values)].sort()
 
+// Reviewed minimum consumers beyond the broad scopes. Check both names of a
+// rename using the verified diff, even when a file no longer exists at HEAD.
+const refreshConsumers = ['check-refresh', 'check-plugin-state']
+const minimumTargetsByPath = new Map([
+  ['src/plugin-client.mjs', refreshConsumers],
+  ['src/plugin-state.mjs', refreshConsumers],
+  ['src/refresh-loop.mjs', [...refreshConsumers, 'check-refresh-loop']],
+  ['src/workspace-labels.mjs', ['check-workspace-labels']],
+  ['test/refresh-clock.mjs', ['check-refresh', 'check-refresh-loop']],
+  ['test/compile-topology-fixture.mjs', ['check-topology-client']],
+  ['test/topology-client-fixture.mjs', ['check-topology-client']],
+  [baseline, ['check-baseline-fixture']],
+])
+
 async function runCommand(file, args, { cwd, env, timeout, input }) {
   const command = exec(file, args, { cwd, env, timeout, maxBuffer: 2 * 1024 * 1024 })
   // A child that fails before consuming stdin can close the pipe early. Use its exit status.
@@ -48,7 +62,8 @@ function completeNxPlan(nx, { scopes, paths }, tests) {
   // Verified scopes can veto a partial graph, not supply an alternate incremental plan.
   if (scopes.shippedDocs && (!targets.has('check-shipped-docs') || !targets.has('check-package'))) return false
   if (scopes.visualizer && !['check-orca-live', 'check-package', 'check-topology-client', 'check-visualizer'].every(target => targets.has(target))) return false
-  return !scopes.sharedBaseline || targets.has('check-intel-baseline')
+  if (scopes.sharedBaseline && !targets.has('check-intel-baseline')) return false
+  return paths.every(file => (minimumTargetsByPath.get(file) ?? []).every(target => targets.has(target)))
 }
 
 export async function selectAffected(impact, { tests, cwd, env, affected = affectedPlan }) {
