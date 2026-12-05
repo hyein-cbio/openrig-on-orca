@@ -2,11 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm, mkdir, stat, readFile, realpath } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { buildPlan, fingerprint, PlanStore } from '../src/plans.mjs'
-import { configFrom, OPENRIG_VERSION } from '../src/runtime.mjs'
+import { configFrom, OPENRIG_VERSION, quote } from '../src/runtime.mjs'
 import { resolveDaemonStart } from '../src/daemon-start.mjs'
 
 const daemonOptions = { portFree: async () => true, execute: async (_file, _args, { env }) => ({ ok: true, stdout: JSON.stringify({ value: path.join(env.OPENRIG_HOME, 'openrig.sqlite') }) }) }
@@ -15,41 +18,104 @@ const config = configFrom({ root: '/private/plugin data' })
 const workspace = { id: 'workspace-1', path: '/project with spaces', hostId: null }
 const snapshot = { platform: 'darwin', installed: true, rigVersion: '0.7.13', ready: false, tools: { node: process.execPath, npm: '/usr/local/bin/npm', op: '/usr/local/bin/op', brew: '/opt/homebrew/bin/brew' } }
 
-test('TUI sockets are short and private, created only by confirmation execution, cleaned on exit and collision-safe', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'openrig-tui-plan-')); let runtime, owned = false
+async function tuiPlan(t, body) {
+  const root = await mkdtemp(path.join(tmpdir(), 'openrig-tui-plan-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const rig = path.join(root, 'rig.cjs')
+  await writeFile(rig, body)
+  const plan = await buildPlan('console', configFrom({ root }), { ...snapshot, tools: { ...snapshot.tools, rig } }, workspace)
+  await assert.rejects(stat(plan.consoleRuntime), { code: 'ENOENT' })
+  t.after(() => rm(plan.consoleRuntime, { recursive: true, force: true }))
+  return { plan, root }
+}
+
+async function interruptConsole(command, { ready, signal, release }) {
+  // stageAction uses exec, so this PID is the shell that owns the cleanup trap on both bash and dash.
+  const child = spawn('/bin/sh', ['-c', `exec ${command}`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
+  const lines = createInterface({ input: child.stdout })
+  let closed = false
+  child.once('close', () => { closed = true })
+  const result = once(child, 'close')
+  const timeout = delay(10_000, null, { ref: false })
   try {
-    const rig = path.join(root, 'rig.js'); await writeFile(rig, 'console.log(JSON.stringify({arg:process.argv[2],socket:process.env.OPENRIG_TUI_SOCKET,noKernel:process.env.OPENRIG_NO_KERNEL}));process.exit(7)\n')
-    const plan = await buildPlan('console', configFrom({ root }), { ...snapshot, tools: { ...snapshot.tools, rig } }, workspace); runtime = plan.consoleRuntime
-    assert.match(runtime, /^\/tmp\/orca-tui-[a-f0-9]{32}$/); assert.ok(Buffer.byteLength(path.join(runtime, 'control.sock')) < 100); assert.ok(plan.writes.includes(runtime)); await assert.rejects(stat(runtime), { code: 'ENOENT' })
-    let failure
-    try { await promisify(execFile)('/bin/sh', ['-c', plan.command]) } catch (error) { failure = error }
-    assert.equal(failure.code, 7); const result = JSON.parse(failure.stdout); assert.equal(result.arg, 'tui'); assert.equal(result.noKernel, '1'); assert.equal(result.socket, path.join(runtime, 'control.sock')); await assert.rejects(stat(runtime), { code: 'ENOENT' })
-    await mkdir(runtime, { mode: 0o700 }); owned = true; await writeFile(path.join(runtime, 'sentinel'), 'Do not overwrite')
-    await assert.rejects(promisify(execFile)('/bin/sh', ['-c', plan.command])); assert.equal(await readFile(path.join(runtime, 'sentinel'), 'utf8'), 'Do not overwrite')
-    await rm(runtime, { recursive: true, force: true }); owned = false
-    const rigSleep = path.join(root, 'rig-sleep.js')
-    await writeFile(rigSleep, 'setInterval(() => {}, 1000)\n')
-    const sigPlan = await buildPlan('console', configFrom({ root }), { ...snapshot, tools: { ...snapshot.tools, rig: rigSleep } }, workspace)
-    runtime = sigPlan.consoleRuntime
-    const child = spawn('/bin/sh', ['-c', sigPlan.command], { detached: true, stdio: 'ignore' })
-    for (let i = 0; i < 40; i++) {
-      try { if ((await stat(runtime)).isDirectory()) break } catch {}
-      await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(await Promise.race([once(lines, 'line').then(([line]) => line), result, timeout]), ready, 'console fixture did not become ready')
+    process.kill(-child.pid, signal)
+    await release?.()
+    const status = await Promise.race([result, timeout])
+    assert.ok(status, 'console did not exit after the signal')
+    return status
+  } finally {
+    if (!closed && child.pid) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch (error) { if (error.code !== 'ESRCH') throw error }
     }
-    assert.equal((await stat(runtime)).isDirectory(), true)
-    process.kill(-child.pid, 'SIGTERM')
-    await new Promise(resolve => child.once('exit', resolve))
-    // dash does not exec the inner shell, so this outer sh can exit while that shell's TERM trap is still removing the directory.
-    // Keep asserting ENOENT: a directory that is still present after the deadline fails the test.
-    const cleanupDeadline = Date.now() + 2000
-    for (;;) {
-      try { await stat(runtime) } catch (error) { if (error.code === 'ENOENT') break; throw error }
-      if (Date.now() >= cleanupDeadline) break
-      await new Promise(resolve => setTimeout(resolve, 25))
-    }
-    await assert.rejects(stat(runtime), { code: 'ENOENT' })
-  } finally { if (owned) await rm(runtime, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }) }
+    lines.close()
+    await result
+  }
+}
+
+test('TUI sockets are short and private, created only by confirmation execution, cleaned on exit and collision-safe', async t => {
+  const { plan } = await tuiPlan(t, `
+    const { statSync } = require('node:fs'); const { dirname } = require('node:path');
+    const socket = process.env.OPENRIG_TUI_SOCKET;
+    console.log(JSON.stringify({arg:process.argv[2],socket,noKernel:process.env.OPENRIG_NO_KERNEL,mode:statSync(dirname(socket)).mode & 0o777}));
+    process.exit(7);
+  `)
+  const runtime = plan.consoleRuntime, socket = path.join(runtime, 'control.sock'), run = promisify(execFile)
+  assert.match(runtime, /^\/tmp\/orca-tui-[a-f0-9]{32}$/)
+  assert.ok(Buffer.byteLength(socket) < 100)
+  assert.ok(plan.writes.includes(runtime))
+  await assert.rejects(run('/bin/sh', ['-c', plan.command]), error => {
+    assert.equal(error.code, 7)
+    assert.deepEqual(JSON.parse(error.stdout), { arg: 'tui', socket, noKernel: '1', mode: 0o700 })
+    return true
+  })
+  await assert.rejects(stat(runtime), { code: 'ENOENT' })
+  await mkdir(runtime, { mode: 0o700 })
+  const sentinel = path.join(runtime, 'sentinel')
+  await writeFile(sentinel, 'Do not overwrite')
+  await assert.rejects(run('/bin/sh', ['-c', plan.command]), error => error.code !== 7 && error.stdout === '')
+  assert.equal(await readFile(sentinel, 'utf8'), 'Do not overwrite')
 })
+
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
+  test(`TUI cleans its socket directory on ${signal} after launch`, async t => {
+    const { plan } = await tuiPlan(t, 'setInterval(() => {}, 1000); console.log("ready");')
+    assert.deepEqual(await interruptConsole(plan.command, { signal, ready: 'ready' }), [null, signal])
+    await assert.rejects(stat(plan.consoleRuntime), { code: 'ENOENT' })
+  })
+}
+
+for (const collision of [false, true]) {
+  test(`TUI startup interrupted during ${collision ? 'a directory collision' : 'socket reservation'} preserves directory ownership`, async t => {
+    const { plan, root } = await tuiPlan(t, 'console.log("unexpected TUI launch"); process.exit(7);')
+    const runtime = plan.consoleRuntime, sentinel = path.join(runtime, 'sentinel')
+    if (collision) {
+      await mkdir(runtime, { mode: 0o700 })
+      await writeFile(sentinel, 'Do not overwrite')
+    }
+    const fixture = path.join(root, 'mkdir-fixture')
+    await writeFile(fixture, `#!/bin/sh
+/bin/mkdir "$@"
+status=$?
+printf 'mkdir:%s\\n' "$status"
+while [ ! -f "\${0%/*}/release" ]; do /bin/sleep 0.02; done
+exit "$status"
+`, { mode: 0o700 })
+    // Pause after the real mkdir but before the command can observe its exit status.
+    // The mkdir token is inside the plan's already single-quoted shell body.
+    const command = plan.command.replace('/bin/mkdir', () => quote(quote(fixture)).slice(1, -1))
+    const status = await interruptConsole(command, {
+      signal: 'SIGTERM', ready: collision ? 'mkdir:1' : 'mkdir:0', release: () => writeFile(path.join(root, 'release'), '')
+    })
+    if (collision) {
+      assert.deepEqual(status, [1, null])
+      assert.equal(await readFile(sentinel, 'utf8'), 'Do not overwrite')
+    } else {
+      await assert.rejects(stat(runtime), { code: 'ENOENT' })
+      assert.deepEqual(status, [null, 'SIGTERM'])
+    }
+  })
+}
 test('OpenRig install is pinned, private, reviewed and does not run rig setup', async () => {
   const plan = await buildPlan('install-rig', config, snapshot, workspace)
   assert.match(plan.command, /managed-runtime\/package-lock\.json/)

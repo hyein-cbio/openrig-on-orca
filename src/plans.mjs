@@ -201,8 +201,18 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
       writes.push(consoleRuntime)
       // Reserve exclusively only after confirmation. A short per-view socket avoids macOS
       // sun_path failures without moving the selected native home, database or tmux server.
-      const cleanup = `/bin/rm -rf -- ${quote(consoleRuntime)}`
-      command = `/bin/mkdir -m 700 ${quote(consoleRuntime)} && { trap ${quote(cleanup)} EXIT; trap ${quote(`${cleanup}; trap - HUP; kill -HUP $$`)} HUP; trap ${quote(`${cleanup}; trap - INT; kill -INT $$`)} INT; trap ${quote(`${cleanup}; trap - TERM; kill -TERM $$`)} TERM; export OPENRIG_NO_KERNEL=1; export OPENRIG_TUI_SOCKET=${quote(path.join(consoleRuntime, 'control.sock'))}; ${rigCmd(['tui'])}; }`
+      // Register traps before mkdir. Defer termination until we know whether we own the
+      // directory, and protect mkdir from group signals so its exit status is unambiguous.
+      const interrupt = 'tui_cleanup; trap - "$tui_pending"; kill -s "$tui_pending" "$$";'
+      command = [
+        'tui_owned=; tui_pending=;',
+        `tui_cleanup() { if [ "$tui_owned" = 1 ]; then trap '' HUP INT TERM; /bin/rm -rf -- ${quote(consoleRuntime)}; tui_owned=; fi; };`,
+        'trap tui_cleanup EXIT;',
+        ...['HUP', 'INT', 'TERM'].map(signal => `trap ${quote(`tui_pending=${signal}; if [ "$tui_owned" = 1 ]; then ${interrupt} fi`)} ${signal};`),
+        `(trap '' HUP INT TERM; exec /bin/mkdir -m 700 ${quote(consoleRuntime)}) || exit $?;`,
+        `tui_owned=1; if [ -n "$tui_pending" ]; then ${interrupt} fi;`,
+        `export OPENRIG_NO_KERNEL=1 OPENRIG_TUI_SOCKET=${quote(path.join(consoleRuntime, 'control.sock'))}; ${rigCmd(['tui'])}`,
+      ].join(' ')
       warnings.push(`Opens the selected CLI's standalone rig tui against ${instanceDirectory(config)} at http://127.0.0.1:${config.daemonPort}, not a kernel-owned --shared terminal. No daemon, kernel or agent is started by this action.`, 'Native TUI actions can modify teams or start models only when you separately choose them there. Closing this TUI tab closes the view, not the daemon or team.')
     } else {
       if (!snapshot.ready || config.provider === 'none') throw fail('agent_setup_required', 'Select and authenticate your provider before launching a team')
