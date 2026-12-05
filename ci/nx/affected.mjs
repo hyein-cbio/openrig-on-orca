@@ -41,6 +41,27 @@ function parseGraph(stdout, { name, targets }, knownTests) {
   return { targets: selected, tests }
 }
 
+function completeNxPlan(nx, { scopes, paths }, tests) {
+  const targets = new Set(nx.targets)
+  if (!nx.tests?.includes('test/language.test.mjs') || !nx.tests.every(file => tests.includes(file))) return false
+  if (!targets.has('check-language') || (targets.size === 1 && paths.some(file => file !== 'AGENTS.md'))) return false
+  // Verified scopes can veto a partial graph, not supply an alternate incremental plan.
+  if (scopes.shippedDocs && (!targets.has('check-shipped-docs') || !targets.has('check-package'))) return false
+  if (scopes.visualizer && !['check-orca-live', 'check-package', 'check-topology-client', 'check-visualizer'].every(target => targets.has(target))) return false
+  return !scopes.sharedBaseline || targets.has('check-intel-baseline')
+}
+
+export async function selectAffected(impact, { tests, cwd, env, affected = affectedPlan }) {
+  if (impact.reason) return { fallbackReason: impact.reason }
+  let nx
+  try {
+    nx = await affected({ paths: impact.paths, tests, cwd, env })
+    if (nx.status !== 'selected') return { nx, fallbackReason: nx.reason ?? 'nx-plan-error' }
+    if (nx.cleanupFailed) return { nx, fallbackReason: 'nx-cleanup-failed' }
+    return { nx, fallbackReason: completeNxPlan(nx, impact, tests) ? null : 'nx-incomplete-plan' }
+  } catch { return { nx, fallbackReason: 'nx-plan-error' } }
+}
+
 // Nx sees only an isolated target catalog and vetted paths (including deleted files),
 // not the application checkout or its installed dependencies. No Nx target is executed.
 export async function affectedPlan({ paths, tests, cwd, env = process.env, execute = runCommand }) {

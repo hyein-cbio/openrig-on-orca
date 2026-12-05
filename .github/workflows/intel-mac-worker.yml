@@ -13,6 +13,10 @@ on:
         description: Exact reviewed source commit supplied by the controller
         required: true
         type: string
+      base_sha:
+        description: Optional comparison commit supplied by the controller
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -33,12 +37,26 @@ jobs:
           sw_vers
           uname -m
           test "$(uname -m)" = "x86_64"
-          sysctl -n machdep.cpu.brand_string
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+          cpu="$(sysctl -n machdep.cpu.brand_string)"
+          printf '%s\n' "$cpu"
+          [[ "$cpu" == Intel* ]]
+      - name: Check out exact source and requested history
+        id: source
+        continue-on-error: ${{ inputs.base_sha != '' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
           clean: true
+          fetch-depth: ${{ inputs.base_sha != '' && '0' || '1' }}
+      - name: Check out exact source without comparison history
+        if: steps.source.outcome == 'failure' && inputs.base_sha != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+          clean: true
+          fetch-depth: 1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.23.4"
@@ -54,6 +72,9 @@ jobs:
       - name: Validate the shared package on native Intel macOS
         shell: bash
         env:
+          OPENRIG_INTEL_TARGET_SHA: ${{ inputs.source_sha }}
+          OPENRIG_INTEL_BASE_SHA: ${{ inputs.base_sha }}
+          OPENRIG_INTEL_HISTORY_FAILED: ${{ steps.source.outcome == 'failure' }}
           OPENRIG_INTEL_DMG_CACHE: ${{ runner.tool_cache }}/openrig-on-orca-intel-dmg
         run: node ci/intel/run-ci.mjs --suite orca --node-version 22.23.4 --output ci-results/intel-github
       - name: Preserve allowlisted Intel evidence

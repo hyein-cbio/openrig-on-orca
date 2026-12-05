@@ -74,6 +74,16 @@ test('Intel controller passes only a completed successful job claimed by the exa
   assert.equal(f.calls.some(c => c.route.endsWith('/cancel')), false)
 })
 
+test('controller forwards exact source and optional comparison SHA without forwarding malformed input', async () => {
+  const base = 'b'.repeat(40)
+  for (const [baseSha, expected] of [[base, base], ['main\nignored', 'invalid']]) {
+    const f = fixture(), records = []
+    await dispatchIntel({ ...request, baseSha }, { ...f, onChild: state => records.push(state) })
+    assert.deepEqual(f.calls[0].body.inputs, { request_id: request.requestId, source_sha: request.sha, base_sha: expected })
+    assert.equal(records[0].baseSha, expected)
+  }
+})
+
 test('newly dispatched metadata may briefly return 404 and the unevaluated workflow title', async () => {
   const f = fixture({ notFoundReads: 1, placeholderReads: 3 })
   const result = await runFixture(f, { queueMs: 120000 })
@@ -181,7 +191,14 @@ test('manual workflows keep Intel lab permissions isolated and include a hosted 
   assert.match(worker, /runs-on: \[self-hosted, macOS, X64, intel-mac-lab\]/)
   assert.match(worker, /timeout-minutes: 30/)
   assert.doesNotMatch(worker, /actions: write|secrets\./)
+  assert.match(controller, /OPENRIG_INTEL_BASE_SHA: \$\{\{ inputs.base_sha \}\}/)
   assert.match(worker, /ref: \$\{\{ inputs.source_sha \}\}/)
+  assert.match(worker, /fetch-depth: \$\{\{ inputs.base_sha != '' && '0' \|\| '1' \}\}/)
+  assert.match(worker, /if: steps.source.outcome == 'failure' && inputs.base_sha != ''/)
+  assert.match(worker, /OPENRIG_INTEL_HISTORY_FAILED: \$\{\{ steps.source.outcome == 'failure' \}\}/)
+  assert.match(worker, /test "\$\(git rev-parse HEAD\)" = "\$EXPECTED_SHA"/)
+  assert.match(worker, /OPENRIG_INTEL_TARGET_SHA: \$\{\{ inputs.source_sha \}\}/)
+  assert.match(worker, /OPENRIG_INTEL_BASE_SHA: \$\{\{ inputs.base_sha \}\}/)
   assert.match(worker, /ci\/intel\/run-ci.mjs --suite orca/)
 })
 
@@ -322,6 +339,7 @@ test('githubApi handles 204 responses, GET without body and invalid repo names; 
   t.after(() => rm(work, { recursive: true, force: true }))
   const env = {
     PATH: process.env.PATH,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_REPOSITORY: request.repo,
     GITHUB_REF: request.ref,
     GITHUB_SHA: request.sha,
@@ -332,6 +350,11 @@ test('githubApi handles 204 responses, GET without body and invalid repo names; 
 
   await assert.rejects(exec(process.execPath, [dispatchScript, '--unknown'], { cwd: work, env }), error => {
     assert.match(String(error.stderr), /Only --cleanup is supported/)
+    return true
+  })
+
+  await assert.rejects(exec(process.execPath, [dispatchScript], { cwd: work, env: { ...env, GITHUB_EVENT_NAME: 'push' } }), error => {
+    assert.match(String(error.stderr), /requires workflow_dispatch/)
     return true
   })
 

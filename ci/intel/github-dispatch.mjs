@@ -70,10 +70,14 @@ export async function dispatchIntel(request, { api, now = Date.now, delay = paus
   validateRequest(request)
   if (![queueMs, executionMs, pollMs].every(value => Number.isFinite(value) && value > 0)) throw new Error('Invalid controller deadlines')
   const queuedAt = now()
+  // Do not forward or persist arbitrary input. The marker lets the worker report
+  // an invalid comparison separately from an intentional full run.
+  const baseSha = !request.baseSha ? undefined
+    : typeof request.baseSha === 'string' && /^[a-f0-9]{40}$/.test(request.baseSha) ? request.baseSha : 'invalid'
+  const inputs = { request_id: request.requestId, source_sha: request.sha, ...(baseSha ? { base_sha: baseSha } : {}) }
   // API 2026-03-10 returns the child ID directly. Never replay an ambiguous dispatch.
-  const dispatched = await api('POST', '/actions/workflows/' + WORKER + '/dispatches',
-    { ref: request.ref, inputs: { request_id: request.requestId, source_sha: request.sha } })
-  const state = { ...request, id: dispatched?.workflow_run_id }
+  const dispatched = await api('POST', '/actions/workflows/' + WORKER + '/dispatches', { ref: request.ref, inputs })
+  const state = { ...request, baseSha, id: dispatched?.workflow_run_id }
   if (!Number.isSafeInteger(state.id) || state.id <= 0 || state.id === Number(request.parentId)) {
     throw new Error('Dispatch returned no safe child ID; outcome is unverified. Do not redispatch automatically')
   }
@@ -121,7 +125,9 @@ export function githubApi(repo, token, fetcher = fetch) {
 
 async function main(argv) {
   if (argv.some(value => value !== '--cleanup') || argv.length > 1) throw new Error('Only --cleanup is supported')
+  if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Intel controller requires workflow_dispatch')
   const request = { repo: process.env.GITHUB_REPOSITORY, ref: process.env.GITHUB_REF, sha: process.env.GITHUB_SHA,
+    baseSha: process.env.OPENRIG_INTEL_BASE_SHA,
     requestId: process.env.GITHUB_RUN_ID + '-' + process.env.GITHUB_RUN_ATTEMPT, parentId: process.env.GITHUB_RUN_ID }
   validateRequest(request)
   const directory = path.resolve('ci-results/intel-dispatch'), stateFile = path.join(directory, 'child.json')

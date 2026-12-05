@@ -3,6 +3,11 @@ name: Intel Mac CI
 
 on:
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Optional 40-character ancestor SHA; leave empty for full release validation
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -26,6 +31,7 @@ jobs:
         timeout-minutes: 34
         env:
           GH_TOKEN: ${{ github.token }}
+          OPENRIG_INTEL_BASE_SHA: ${{ inputs.base_sha }}
         run: node ci/intel/github-dispatch.mjs
       - name: Cancel a still-pending worker after failure or interruption
         if: always()

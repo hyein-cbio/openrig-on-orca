@@ -10,7 +10,13 @@ gh workflow run intel-mac-test.yml --ref main
 
 This is manual-only. There are no push, pull-request, fork or scheduled triggers. Run reviewed, trusted commits only: a self-hosted runner executes repository code with its local user's permissions, not in an OS security sandbox.
 
-This workflow runs `ci/intel/run-ci.mjs` on native Intel hardware with the shared plugin package. Apple Silicon continues to use the ARM64 CircleCI entry point.
+This workflow runs `ci/intel/run-ci.mjs` on native Intel hardware with the shared plugin package. Apple Silicon continues to use the ARM64 CircleCI entry point. Leave `base_sha` blank for a full run, including release sign-off. For an incremental run, supply a full lowercase 40-character commit SHA from the target’s history:
+
+```sh
+gh workflow run intel-mac-test.yml --ref main -f base_sha="$BASE_SHA"
+```
+
+Set `BASE_SHA` to the ancestor commit before running the command. The target is the dispatch event’s exact source SHA. A newer branch tip, a branch name used as the base, or a merge base inferred from a divergent branch is not substituted.
 
 ## Why there are two workflow files
 
@@ -33,18 +39,26 @@ The controller uses job-scoped **`actions: write`** solely to dispatch and cance
 ## What the worker runs
 
 1. Verify macOS, `uname -m = x86_64` and the CPU model.
-2. Checkout the controller's exact source SHA, not an interpolated shell branch command.
+2. Check out the controller’s exact source SHA, not an interpolated shell branch command. Fetch full history when a comparison is requested. If that fails, try the same exact checkout with depth one and run the full suite.
 3. Select native Node **22.23.4 x64** and verify its architecture/version.
 4. Run `node ci/intel/run-ci.mjs --suite orca --node-version 22.23.4`.
 5. Upload only the generated CI evidence/JUnit directories, even after failure.
 
-The combined runner performs the candidate secret scan, functional tmux preflight, dependency installation, complete core and Orca tests, strict typecheck, shared package staging/inspection, and the isolated first-install/SQLite/daemon/terminal/UI lifecycle. Its new Intel bootstrap downloads the pinned official x64 Orca into a private temporary directory, verifies checksum/signature/architecture/version, and removes its owned application download afterward. It does not replace the personal Orca app, authenticate providers or launch paid models.
+A full run performs the candidate secret scan, functional tmux preflight, dependency installation, complete core and Orca tests, strict typecheck, shared package staging/inspection, and the isolated first-install/SQLite/daemon/terminal/UI lifecycle. The live check requires the freshly installed managed runtime to load SQLite and execute a query using native x64 Node. Its new Intel bootstrap downloads the pinned official x64 Orca into a private temporary directory, verifies checksum/signature/architecture/version, and removes its owned application download afterward. It does not replace the personal Orca app, authenticate providers or launch paid models.
 
 The pinned x64 DMG is about 289 MB. Its download has a five-minute deadline per attempt, with at most one retry for a timeout, a transient network error or HTTP 408/5xx. Partial files are removed before retrying from byte zero; checksum, signature and installation failures are not retried. See `bootstrap-orca.log` and the timed `bootstrap-orca` step in `summary.json` for cache status or a transfer failure before Orca tests begin.
 
 The hosted Intel workflow keeps only the pinned x64 DMG in its runner-local tool cache (`openrig-on-orca-intel-dmg/`, keyed by architecture and SHA-256). Every job copies it into its temporary bootstrap directory and verifies the copy before mounting or running anything. A miss, invalid entry or unavailable cache uses the same bounded download. After obtaining a verified DMG, the worker prunes older matching DMG keys and abandoned partial cache files older than 48 hours. No installed app, profile or logs are cached, and no DMG is uploaded as an artifact. Updating the pinned SHA causes a cache miss; ordinary local runs without `OPENRIG_INTEL_DMG_CACHE` remain uncached.
 
-The reviewed shared-source SHA-256 regression gate also runs. The baseline records intentional changes to the single shared runtime and staging path; native Intel results are recorded separately from Apple Silicon results.
+### Incremental validation
+
+The worker verifies the checked-out SHA, a clean checkout and that `base_sha` is an ancestor of the target. It sends the verified diff paths to the same audited Nx catalog as CircleCI. Nx selects checks but never executes them; the Intel runner executes the selected tests and steps.
+
+- Reviewed docs run the selected Node tests and stage/inspect the package, without tmux or the live sandbox.
+- Reviewed UI changes retain the affected Node tests, typechecking, worker/plugin checks and the live sandbox. Orca’s test search is scoped to `src/` so it does not rerun all Node tests.
+- Missing or unverifiable comparison history, runtime/SQLite/shared worker/lockfile/CI changes, unclassified paths, and diff or Nx install/audit/graph failures all select the full suite. A wrong source checkout fails the job instead of running against another revision.
+
+The reviewed shared-source SHA-256 baseline records intentional changes to the shared source and staging path. Native Intel results are recorded separately from Apple Silicon results.
 
 ### Cancellation and persistent-runner cleanup
 
@@ -93,7 +107,7 @@ The latest PR lifecycle-fix verification is recorded in [verification/intel-maco
 Artifacts:
 
 - Controller: `intel-controller-<run-id>-<attempt>`, containing child identity and success/failure summary without tokens.
-- Worker: `intel-mac-lab-<child-run-id>`, containing allowlisted Intel logs/reports/images and JUnit.
+- Worker: `intel-mac-lab-<child-run-id>`, containing allowlisted Intel logs/reports/images and JUnit. In `summary.json`, `selection` records the base/target/checkout SHAs, verified range, Nx version and targets when available, the effective plan and any full-run reason. `executedTests` lists the test files passed to Node, and `steps` records the actual step outcomes.
 
 The controller is the failure-reporting entry: an unavailable lab produces a **failed Intel Mac CI**, even though its separately cancelled helper is displayed as cancelled.
 

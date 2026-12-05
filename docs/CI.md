@@ -66,14 +66,14 @@ Review each job's `ci-results/orca/summary.json`: `selection` records the verifi
 
 `ci/pr-paths.mjs` validates the checkout, history and eligible paths, not the test selection. It verifies generated assets against their inventories at the compared revisions, includes deletions and both sides of a rename, and compares the PR merge base to the head plus any verified merge checkout. Update `ci/nx/nx.json` and `ci/nx/project.json` when a target gains inputs such as indirect fixture reads. Keep the separate path allowlist conservative.
 
-Automatic CI records Nx results only for eligible PRs. Pushes to `main` still run the full suite without installing Nx or running synthetic fixtures.
+Automatic CI records Nx results only for eligible PRs. Pushes to `main` still run the full suite without installing Nx or running synthetic fixtures. [Manual Intel CI](INTEL-CI.md) shares the path guard and Nx catalog, but verifies its own optional ancestor SHA instead of using PR metadata.
 
 Nx is a separate CI tool, not a plugin dependency. The planner resolves `nx@latest` from the public npm registry in a disposable workspace, disables npm lifecycle scripts, and audits the temporary lockfile before invoking Nx. The scoped override replaces the affected `minimatch` range with `11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). Remove it when the latest Nx no longer declares an affected version and its standalone audit passes. No Nx Cloud, task result cache, checked-in Nx lockfile, or new credentials are needed.
 
 The real Nx smoke tests are opt-in. Run them locally to check the registry install, audit, and target graph:
 
 ```sh
-OPENRIG_TEST_NX=true node --test test/ci-nx.test.mjs test/ci-impact.test.mjs
+OPENRIG_TEST_NX=true node --test test/ci-nx.test.mjs test/ci-impact.test.mjs test/intel-ci-plan.test.mjs
 ```
 
 ## Pinned Orca bootstrap

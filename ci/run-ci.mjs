@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { assertLiveReport, cleanCiEnvironment, optionValue } from '../scripts/ci-support.mjs'
 import { findExecutable, OPENRIG_VERSION } from '../src/runtime.mjs'
 import { installOrca } from './bootstrap-orca.mjs'
+import { selectAffected } from './nx/affected.mjs'
 import { NODE26_BASELINE, NODES, ORCA, RIG_TARGETS } from './settings.mjs'
 const exec = promisify(execFile)
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -71,19 +72,8 @@ function plannedSteps({ live, packaging, inspect, installTmux, rigTarget, scoped
 
 const isDefaultLiveCell = (suite, version, rigTarget) => suite === 'orca' && rigTarget === 'supported' && [NODES[0], '26'].includes(version)
 
-function completeNxPlan(nx, { scopes, paths }, tests) {
-  const targets = new Set(nx.targets)
-  if (!nx.tests?.includes('test/language.test.mjs') || !nx.tests.every(file => tests.includes(file))) return false
-  if (!targets.has('check-language') || (targets.size === 1 && paths.some(file => file !== 'AGENTS.md'))) return false
-  // Verified scopes can veto a partial graph, not supply an alternate incremental plan.
-  if (scopes.shippedDocs && (!targets.has('check-shipped-docs') || !targets.has('check-package'))) return false
-  if (scopes.visualizer && !['check-orca-live', 'check-package', 'check-topology-client', 'check-visualizer'].every(target => targets.has(target))) return false
-  return !scopes.sharedBaseline || targets.has('check-intel-baseline')
-}
-
 export async function planCi({ suite, version, rigTarget, installTmux, tests, checkout, cwd, env, metadata = process.env,
-  readPaths = async options => (await import('./pr-paths.mjs')).readPrPaths(options),
-  affected = async options => (await import('./nx/affected.mjs')).affectedPlan(options),
+  readPaths = async options => (await import('./pr-paths.mjs')).readPrPaths(options), affected,
 }) {
   const all = { tests, steps: plannedSteps({ live: suite === 'orca', installTmux, rigTarget }) }
   if (metadata.OPENRIG_CI_EVENT !== 'pull_request' || !isDefaultLiveCell(suite, version, rigTarget)) return { mode: 'full', executed: all }
@@ -99,21 +89,17 @@ export async function planCi({ suite, version, rigTarget, installTmux, tests, ch
     if (!['observe', 'apply'].includes(requestedMode)) fallbackReason = 'invalid-pr-mode'
     else {
       impact = await readPaths({ base, head, expectedCheckout, checkout, cwd, env })
-      fallbackReason = impact.reason ?? null
+      failure = 'nx-plan-error'
+      const result = await selectAffected(impact, { tests, cwd, env, affected })
+      nx = result.nx
+      fallbackReason = result.fallbackReason
       if (!fallbackReason) {
-        failure = 'nx-plan-error'
-        nx = await affected({ paths: impact.paths, tests, cwd, env })
-        if (nx.status !== 'selected') fallbackReason = nx.reason ?? failure
-        else if (nx.cleanupFailed) fallbackReason = 'nx-cleanup-failed'
-        else if (!completeNxPlan(nx, impact, tests)) fallbackReason = 'nx-incomplete-plan'
-        else {
-          const node22 = version === NODES[0]
-          const packaging = nx.targets.includes('check-shipped-docs')
-          selected = { tests: nx.tests, steps: plannedSteps({
-            live: node22 && nx.targets.includes('check-orca-live'), packaging, inspect: node22 && packaging,
-            installTmux, rigTarget, scopedTests: true,
-          }) }
-        }
+        const node22 = version === NODES[0]
+        const packaging = nx.targets.includes('check-shipped-docs')
+        selected = { tests: nx.tests, steps: plannedSteps({
+          live: node22 && nx.targets.includes('check-orca-live'), packaging, inspect: node22 && packaging,
+          installTmux, rigTarget, scopedTests: true,
+        }) }
       }
     }
   } catch { fallbackReason = failure }

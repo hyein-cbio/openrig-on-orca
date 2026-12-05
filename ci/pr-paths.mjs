@@ -66,37 +66,62 @@ function readInventory(json, list) {
   return new Set(files)
 }
 
-export async function readPrPaths({ base, head, expectedCheckout, checkout, cwd, env,
-  git = async args => new TextDecoder('utf-8', { fatal: true }).decode((await exec('git', ['--no-replace-objects', ...args], {
-    cwd, env, encoding: 'buffer', timeout: 15000, maxBuffer: 4 * 1024 * 1024,
-  })).stdout),
-}) {
+export async function readPrPaths({ base, head, expectedCheckout, checkout, ...options }) {
   const comparison = {
     base: isSha(base) ? base : null, head: isSha(head) ? head : null,
     expectedCheckout: isSha(expectedCheckout) ? expectedCheckout : null, checkout: isSha(checkout) ? checkout : null,
     mergeBase: null, ranges: [],
   }
+  if (!comparison.base || !comparison.head || !comparison.expectedCheckout) return { comparison, paths: [], reason: 'missing-or-invalid-pr-sha' }
+  if (checkout !== expectedCheckout) return { comparison, paths: [], reason: 'checkout-revision-mismatch' }
+  return readComparisonPaths({ ...options, comparison, commits: [base, head, checkout], missingCommit: 'missing-pr-commit', pathError: 'pr-path-error',
+    async resolveRanges(git) {
+      if (checkout !== head) {
+        const parents = (await git(['rev-list', '--parents', '-n', '1', checkout])).trim().split(' ')
+        if (parents.length !== 3 || parents[0] !== checkout || parents[1] !== base || parents[2] !== head) return 'unverified-merge-checkout'
+      }
+      const mergeBases = (await git(['merge-base', '--all', base, head]).catch(() => '')).trim().split('\n')
+      if (mergeBases.length !== 1 || !isSha(mergeBases[0])) return 'no-unique-merge-base'
+      comparison.mergeBase = mergeBases[0]
+      comparison.ranges.push({ from: comparison.mergeBase, to: head })
+      // Include the actual merge tree as well (e.g. conflict resolutions).
+      if (checkout !== head) comparison.ranges.push({ from: base, to: checkout })
+    },
+  })
+}
+
+export async function readIntelPaths({ base, target, checkout, ...options }) {
+  const comparison = { base: isSha(base) ? base : null, target: isSha(target) ? target : null,
+    checkout: isSha(checkout) ? checkout : null, ranges: [] }
+  if (!comparison.target || checkout !== target) return { comparison, paths: [], reason: 'checkout-revision-mismatch' }
+  if (!comparison.base) return { comparison, paths: [], reason: base ? 'invalid-base-sha' : 'missing-base-sha' }
+  return readComparisonPaths({ ...options, comparison, commits: [base, target], missingCommit: 'missing-comparison-commit', pathError: 'intel-path-error',
+    async resolveRanges(git) {
+      // Unlike a PR, a manual comparison must use the supplied base itself, not a merge base.
+      try { await git(['merge-base', '--is-ancestor', base, target]) }
+      catch { return 'base-not-verified-ancestor' }
+      comparison.ranges.push({ from: base, to: target })
+    },
+  })
+}
+
+async function readComparisonPaths({ comparison, commits, missingCommit, pathError, resolveRanges, cwd, env,
+  git = async args => new TextDecoder('utf-8', { fatal: true }).decode((await exec('git', ['--no-replace-objects', ...args], {
+    cwd, env, encoding: 'buffer', timeout: 15000, maxBuffer: 4 * 1024 * 1024,
+  })).stdout),
+}) {
+  const { checkout } = comparison
   const paths = []
   const full = (reason, details) => ({ comparison, paths, reason, ...(details ? { details } : {}) })
-  if (!comparison.base || !comparison.head || !comparison.expectedCheckout) return full('missing-or-invalid-pr-sha')
-  if (checkout !== expectedCheckout) return full('checkout-revision-mismatch')
   try {
     if ((await git(['rev-parse', 'HEAD'])).trim() !== checkout) return full('checkout-revision-mismatch')
     if ((await git(['rev-parse', '--is-shallow-repository'])).trim() !== 'false') return full('shallow-history')
-    for (const sha of new Set([base, head, checkout])) {
-      if ((await git(['cat-file', '-t', sha]).catch(() => '')).trim() !== 'commit') return full('missing-pr-commit')
+    for (const sha of new Set(commits)) {
+      if ((await git(['cat-file', '-t', sha]).catch(() => '')).trim() !== 'commit') return full(missingCommit)
     }
     if (await git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none'])) return full('dirty-checkout')
-    if (checkout !== head) {
-      const parents = (await git(['rev-list', '--parents', '-n', '1', checkout])).trim().split(' ')
-      if (parents.length !== 3 || parents[0] !== checkout || parents[1] !== base || parents[2] !== head) return full('unverified-merge-checkout')
-    }
-    const mergeBases = (await git(['merge-base', '--all', base, head]).catch(() => '')).trim().split('\n')
-    if (mergeBases.length !== 1 || !isSha(mergeBases[0])) return full('no-unique-merge-base')
-    comparison.mergeBase = mergeBases[0]
-    comparison.ranges.push({ from: comparison.mergeBase, to: head })
-    // Include both the PR changes and the changes in the actual merge tree (e.g. conflict resolutions).
-    if (checkout !== head) comparison.ranges.push({ from: base, to: checkout })
+    const rangeError = await resolveRanges(git)
+    if (rangeError) return full(rangeError)
     const changed = []
     for (const { from, to } of comparison.ranges) {
       const records = parseChanges(await git(['diff', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--no-relative', '--ignore-submodules=none', '--find-renames', from, to, '--']))
@@ -133,6 +158,6 @@ export async function readPrPaths({ base, head, expectedCheckout, checkout, cwd,
     return { comparison, paths, scopes }
   } catch {
     // Do not echo arbitrary Git stderr, manifest contents, or inherited environment into CI artifacts.
-    return full('pr-path-error')
+    return full(pathError)
   }
 }
