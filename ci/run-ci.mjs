@@ -129,6 +129,12 @@ export async function compareNxPlan({ selection, version, rigTarget, installTmux
   }
 }
 
+export function shouldProbeNxParity({ suite, version, rigTarget, metadata = process.env }) {
+  return metadata.OPENRIG_CI_NX_OBSERVE === 'true' && metadata.OPENRIG_CI_EVENT === 'push' &&
+    metadata.OPENRIG_CI_PUSH_REF === 'refs/heads/main' && suite === 'orca' && rigTarget === 'supported' &&
+    [NODES[0], '26'].includes(version)
+}
+
 export async function runCi(argv) {
   const suite = optionValue(argv, '--suite'), version = optionValue(argv, '--node-version')
   const rigTarget = optionValue(argv, '--rig-version') ?? 'supported'
@@ -163,6 +169,16 @@ export async function runCi(argv) {
     if (process.env.OPENRIG_CI_NX_OBSERVE === 'true') {
       const nx = await compareNxPlan({ selection: summary.selection, version, rigTarget, installTmux, tests, cwd: root, env })
       if (nx) summary.selection.nx = nx
+    }
+    if (shouldProbeNxParity({ suite, version, rigTarget })) {
+      console.log('CI: compare Nx and legacy plans on synthetic PR fixtures')
+      try {
+        const { probeNxParity } = await import('./nx/parity.mjs')
+        summary.selection.nxParity = await probeNxParity({ suite, version, rigTarget, installTmux, tests, cwd: root, env,
+          plan: planCi, compare: compareNxPlan })
+      } catch {
+        summary.selection.nxParity = { scope: 'synthetic-pr', status: 'unavailable', reason: 'nx-parity-observer-error' }
+      }
     }
     if (runs('tmux-install')) {
       await step('tmux-install', process.execPath, ['ci/ensure-tmux.mjs', '--install'], { env: { ...env, CIRCLECI: 'true' } })

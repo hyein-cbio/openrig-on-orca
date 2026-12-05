@@ -36,13 +36,14 @@ function parseGraph(stdout, { name, targets }, knownTests) {
 
 // Nx sees only an isolated target catalog and vetted paths (including deleted files),
 // not the application checkout or its installed dependencies. No Nx target is executed.
-export async function observeNx({ paths, tests, cwd, env = process.env, execute = runCommand }) {
+export async function observeNxBatch({ pathSets, tests, cwd, env = process.env, execute = runCommand }) {
   const started = Date.now()
-  let workspace, version, result, reason = 'nx-setup-failed'
+  const seconds = () => (Date.now() - started) / 1000
+  const results = pathSets.map(paths => (!paths.length || paths.some(file => !file || /[\x00-\x1f\x7f]/.test(file) || file.trim() !== file))
+    ? { status: 'unavailable', reason: 'nx-unsupported-paths', seconds: 0 } : null)
+  if (results.every(Boolean)) return results
+  let workspace, version, cleanupFailed, reason = 'nx-setup-failed'
   try {
-    if (!paths.length || paths.some(file => !file || /[\x00-\x1f\x7f]/.test(file) || file.trim() !== file)) {
-      return { status: 'unavailable', reason: 'nx-unsupported-paths', seconds: 0 }
-    }
     const [nx, project, shared] = await Promise.all([
       readJson(config('nx.json')), readJson(config('project.json')), readJson(path.join(cwd, baseline)),
     ])
@@ -67,19 +68,32 @@ export async function observeNx({ paths, tests, cwd, env = process.env, execute 
     const audit = await execute('npm', ['audit', '--package-lock-only', '--audit-level=low', '--json',
       '--fetch-timeout=15000', ...npm], { ...child, timeout: 25000 })
     if (JSON.parse(audit.stdout).metadata?.vulnerabilities?.total !== 0) throw new Error('Nx audit did not confirm zero findings')
-    reason = 'nx-graph-failed'
-    const graph = await execute(process.execPath, [path.join(workspace, 'node_modules', '.bin', 'nx'),
-      'affected', '--stdin', '--graph=stdout', '-t', ...Object.keys(project.targets)],
-    { ...child, timeout: 20000, input: `${paths.join('\n')}\n` })
-    result = { status: 'compared', version, ...parseGraph(graph.stdout, project, tests) }
+    for (const [index, paths] of pathSets.entries()) {
+      if (results[index]) continue
+      try {
+        const graph = await execute(process.execPath, [path.join(workspace, 'node_modules', '.bin', 'nx'),
+          'affected', '--stdin', '--graph=stdout', '-t', ...Object.keys(project.targets)],
+        { ...child, timeout: 20000, input: `${paths.join('\n')}\n` })
+        results[index] = { status: 'compared', version, ...parseGraph(graph.stdout, project, tests), seconds: seconds() }
+      } catch {
+        results[index] = { status: 'unavailable', reason: 'nx-graph-failed', version, seconds: seconds() }
+      }
+    }
   } catch {
     // Keep npm/graph output, workspace paths and inherited diagnostics out of CI artifacts.
-    result = { status: 'unavailable', reason, ...(version ? { version } : {}) }
+    for (const [index, result] of results.entries()) {
+      if (!result) results[index] = { status: 'unavailable', reason, ...(version ? { version } : {}), seconds: seconds() }
+    }
   } finally {
     if (workspace) {
       try { await rm(workspace, { recursive: true, force: true }) }
-      catch { result = { ...result, cleanupFailed: true } }
+      catch { cleanupFailed = true }
     }
   }
-  return { ...result, seconds: (Date.now() - started) / 1000 }
+  return cleanupFailed ? results.map(result => ({ ...result, cleanupFailed: true })) : results
+}
+
+export async function observeNx({ paths, ...options }) {
+  const [result] = await observeNxBatch({ ...options, pathSets: [paths] })
+  return result
 }

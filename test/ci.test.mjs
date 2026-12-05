@@ -203,6 +203,7 @@ test('CircleCI uses managed macOS, pinned versions and no credential context or 
   assert.match(validation.command, / --install-tmux$/)
   assert.deepEqual(validation.environment, {
     OPENRIG_CI_EVENT: '<< pipeline.event.name >>',
+    OPENRIG_CI_PUSH_REF: '<< pipeline.event.github.ref >>',
     OPENRIG_CI_PR_BASE: '<< pipeline.event.github.pull_request.base.sha >>',
     OPENRIG_CI_PR_HEAD: '<< pipeline.event.github.pull_request.head.sha >>',
     OPENRIG_CI_CHECKOUT: '<< pipeline.git.revision >>',

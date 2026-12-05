@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { access, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareNxPlan, planCi } from '../ci/run-ci.mjs'
-import { observeNx } from '../ci/nx/observe.mjs'
+import { compareNxPlan, planCi, shouldProbeNxParity } from '../ci/run-ci.mjs'
+import { observeNx, observeNxBatch } from '../ci/nx/observe.mjs'
+import { probeNxParity } from '../ci/nx/parity.mjs'
 
 const cwd = fileURLToPath(new URL('../', import.meta.url))
 const tests = (await readdir(path.join(cwd, 'test'))).filter(file => file.endsWith('.test.mjs')).sort().map(file => `test/${file}`)
@@ -35,8 +36,10 @@ function fakeCommands(t, { audit = cleanAudit, taskGraph = graph('check-language
       assert.equal(manifest.overrides.nx['minimatch@>=11.0.6 <=11.0.9'], '11.0.10')
       assert.equal(await readFile(args.find(arg => arg.startsWith('--userconfig=')).split('=')[1], 'utf8'), '')
       await assert.rejects(access(path.join(options.cwd, 'src')), { code: 'ENOENT' })
+      return { stdout: '' }
     }
-    return { stdout: JSON.stringify(kind === 'audit' ? audit : taskGraph) }
+    const output = kind === 'audit' ? audit : typeof taskGraph === 'function' ? taskGraph(options.input) : taskGraph
+    return { stdout: JSON.stringify(output) }
   }
   return { calls, execute }
 }
@@ -110,6 +113,67 @@ test('full and guarded changes never install Nx', async () => {
   assert.deepEqual(await compareNxPlan({ selection: full, observe }), { status: 'full-guard', reason: 'full-validation-path' })
 })
 
+test('only supported default macOS main pushes probe parity, and their execution remains full', async () => {
+  const push = { OPENRIG_CI_NX_OBSERVE: 'true', OPENRIG_CI_EVENT: 'push', OPENRIG_CI_PUSH_REF: 'refs/heads/main' }
+  const cell = { suite: 'orca', version: node22, rigTarget: 'supported', tests, metadata: push }
+  assert.equal(shouldProbeNxParity(cell), true)
+  assert.equal(shouldProbeNxParity({ ...cell, version: '26' }), true)
+  for (const changes of [{ suite: 'core' }, { version: '24.22.1' }, { rigTarget: 'latest' }]) {
+    assert.equal(shouldProbeNxParity({ ...cell, ...changes }), false)
+  }
+  for (const changes of [{ OPENRIG_CI_NX_OBSERVE: 'false' }, { OPENRIG_CI_EVENT: 'api' },
+    { OPENRIG_CI_EVENT: 'pull_request' }, { OPENRIG_CI_PUSH_REF: 'refs/heads/another' }, { OPENRIG_CI_PUSH_REF: '' }]) {
+    assert.equal(shouldProbeNxParity({ ...cell, metadata: { ...push, ...changes } }), false)
+  }
+  const selection = await planCi({ ...cell, select: () => assert.fail('A push must never use the PR selector for execution') })
+  assert.equal(selection.mode, 'full'); assert.deepEqual(selection.executed.tests, tests)
+  assert.ok(selection.executed.steps.includes('sandbox'))
+})
+
+test('one audited Nx installation runs distinct graphs and preserves neighboring results if one fails', async t => {
+  const { calls, execute } = fakeCommands(t, { taskGraph: input => graph(input.includes('bad') ? 'unexpected' : 'check-language') })
+  const results = await observeNxBatch({ pathSets: [['README.md'], ['bad/path'], ['docs/CI.md'], []], tests, cwd, execute })
+  assert.deepEqual(results.map(({ status, reason }) => [status, reason]), [
+    ['compared', undefined], ['unavailable', 'nx-graph-failed'], ['compared', undefined], ['unavailable', 'nx-unsupported-paths'],
+  ])
+  assert.deepEqual(calls.map(({ kind }) => kind), ['install', 'audit', 'graph', 'graph', 'graph'])
+  assert.equal(new Set(calls.map(call => call.cwd)).size, 1)
+})
+
+const parityCell = { suite: 'orca', rigTarget: 'supported', tests, cwd, installTmux: true, plan: planCi, compare: compareNxPlan }
+const parityCaseNames = ['docs-only', 'visualizer-only', 'docs-and-visualizer']
+
+test('main evidence compares real Git fixture plans and records an intentional Nx omission without changing legacy', async t => {
+  const { calls, execute } = fakeCommands(t, { taskGraph: input => {
+    const targets = ['check-language', 'check-package']
+    if (input.includes('README.md')) targets.push('check-shipped-docs')
+    if (input.includes('src/plugin.css')) {
+      targets.push('check-orca-live', 'check-visualizer', 'check-intel-baseline')
+      if (!input.includes('README.md')) targets.push('check-topology-client')
+    }
+    return graph(...targets)
+  } })
+  const report = await probeNxParity({ ...parityCell, version: node22,
+    observeBatch: options => observeNxBatch({ ...options, execute }) })
+  assert.equal(report.scope, 'synthetic-pr'); assert.equal(report.status, 'different')
+  assert.deepEqual(report.cases.map(entry => [entry.name, entry.status]), [
+    ['docs-only', 'match'], ['visualizer-only', 'match'], ['docs-and-visualizer', 'different'],
+  ])
+  assert.deepEqual(report.cases[2].nx.missingFromNx, { tests: ['test/topology-client.test.mjs'], steps: [] })
+  assert.ok(report.cases[2].legacy.steps.includes('sandbox'))
+  assert.deepEqual(calls.filter(call => call.kind === 'graph').map(call => call.input), [
+    'README.md\n', 'src/plugin.css\n', 'README.md\nsrc/plugin.css\n',
+  ])
+})
+
+test('main evidence cannot claim parity when Nx is unavailable', async () => {
+  const report = await probeNxParity({ ...parityCell, version: '26', observeBatch: async ({ pathSets }) =>
+    pathSets.map(() => ({ status: 'unavailable', reason: 'nx-audit-failed' })) })
+  assert.equal(report.status, 'unavailable')
+  assert.deepEqual(report.cases.map(entry => entry.name), parityCaseNames)
+  assert.ok(report.cases.every(entry => entry.status === 'unavailable' && entry.nx.reason === 'nx-audit-failed'))
+})
+
 test('installed nx@latest distinguishes shipped docs, UI, and transitive fixtures', { skip: process.env.OPENRIG_TEST_NX !== 'true' }, async () => {
   const docs = await observeNx({ paths: ['README.md'], tests, cwd })
   assert.equal(docs.status, 'compared', JSON.stringify(docs))
@@ -118,4 +182,9 @@ test('installed nx@latest distinguishes shipped docs, UI, and transitive fixture
   assert.equal(mixed.status, 'compared', JSON.stringify(mixed))
   assert.deepEqual(mixed.targets, ['check-intel-baseline', 'check-language', 'check-orca-live', 'check-package', 'check-refresh',
     'check-shipped-docs', 'check-topology-client', 'check-visualizer'])
+  const version = process.version.startsWith('v22.') ? node22 : '26'
+  const report = await probeNxParity({ ...parityCell, version })
+  assert.equal(report.status, 'match', JSON.stringify(report))
+  assert.deepEqual(report.cases.map(entry => entry.name), parityCaseNames)
+  assert.ok(report.cases.every(entry => entry.status === 'match'))
 })
