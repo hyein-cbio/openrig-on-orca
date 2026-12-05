@@ -64,6 +64,20 @@ After reviewing representative observations, set `OPENRIG_CI_PR_MODE=apply` unde
 
 `ci/pr-impact.mjs` holds the reviewed path and test mapping. Update it when adding a dependency, including indirect file reads, fixtures, or generated assets. Executable examples are not prose. The selector uses the existing visualizer source list and the asset inventories from the actual compared revisions. It compares the PR merge base to the head, and for a verified two-parent merge checkout also compares the event base to that checkout. Both sides of a rename and deleted paths contribute. Missing or ambiguous history, checkout mismatch, or comparison errors never produce a reduced plan.
 
+### Nx observation on CircleCI
+
+The two default PR jobs also compare the existing plan with `nx affected --stdin --graph=stdout`. This is observation only: Nx does not execute targets, change `selection.executed`, or replace the existing PR policy's `observe`/`apply` switch. The history gate, `main`, manual and full compatibility runs, Linux jobs, and Intel validation are unchanged. Set `OPENRIG_CI_NX_OBSERVE=false` in CircleCI project environment variables to disable the comparison.
+
+The comparison reads only the changed paths already accepted by `ci/pr-impact.mjs`. `ci/nx/` defines a single plan-only project; the observer copies its catalog to a disposable workspace outside the checkout and uses the reviewed shared baseline as a named input. An `nx` section in `selection` reports the resolved version, target and candidate test/step lists, `missingFromNx`, `additionalInNx`, and elapsed time for a successful comparison. The status is `full-guard` when the existing policy requires a full run (including changes to the Nx CI code itself) or `unavailable` if installation, audit, or graph parsing fails. Neither changes the original execution plan. Review missing checks and installation overhead on representative PRs before proposing any switch to Nx-driven execution.
+
+Nx is a separate CI tool, not a plugin dependency. The observer resolves `nx@latest` from the public npm registry with lifecycle scripts disabled and audits the temporary lockfile before invoking Nx. The temporary override only replaces the affected `minimatch` range with `11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). Remove it when the latest Nx no longer declares an affected version and its standalone audit passes. No Nx Cloud, task result cache, checked-in Nx lockfile, or new credentials are needed.
+
+Ordinary tests cover the observer without downloading Nx. To also test the real registry install, audit and target graph locally:
+
+```sh
+OPENRIG_TEST_NX=true node --test test/ci-nx.test.mjs
+```
+
 ## Pinned Orca bootstrap
 
 `ci/settings.mjs` pins:

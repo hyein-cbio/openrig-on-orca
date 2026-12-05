@@ -105,6 +105,30 @@ export async function planCi({ suite, version, rigTarget, installTmux, tests, ch
   }
 }
 
+export async function compareNxPlan({ selection, version, rigTarget, installTmux, tests, cwd, env,
+  observe = async options => (await import('./nx/observe.mjs')).observeNx(options),
+}) {
+  if (!selection.comparison) return null // Not a default PR cell.
+  if (selection.fallbackReason) return { status: 'full-guard', reason: selection.fallbackReason }
+  try {
+    const nx = await observe({ paths: selection.paths, tests, cwd, env })
+    if (nx.status !== 'compared') return nx
+    const { tests: nxTests, ...evidence } = nx
+    const node22 = version === NODES[0]
+    const packaging = nx.targets.includes('check-shipped-docs')
+    const candidate = { tests: nxTests, steps: plannedSteps({
+      live: node22 && nx.targets.includes('check-orca-live'), packaging, inspect: node22 && packaging,
+      installTmux, rigTarget, scopedTests: true,
+    }) }
+    const difference = (from, to) => ({ tests: from.tests.filter(test => !to.tests.includes(test)),
+      steps: from.steps.filter(step => !to.steps.includes(step)) })
+    return { ...evidence, candidate, missingFromNx: difference(selection.selected, candidate),
+      additionalInNx: difference(candidate, selection.selected) }
+  } catch {
+    return { status: 'unavailable', reason: 'nx-observer-error' }
+  }
+}
+
 export async function runCi(argv) {
   const suite = optionValue(argv, '--suite'), version = optionValue(argv, '--node-version')
   const rigTarget = optionValue(argv, '--rig-version') ?? 'supported'
@@ -136,6 +160,10 @@ export async function runCi(argv) {
     summary.selection = await planCi({ suite, version, rigTarget, installTmux, tests, checkout: summary.source, cwd: root, env })
     const runs = name => summary.selection.executed.steps.includes(name)
     await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
+    if (process.env.OPENRIG_CI_NX_OBSERVE === 'true') {
+      const nx = await compareNxPlan({ selection: summary.selection, version, rigTarget, installTmux, tests, cwd: root, env })
+      if (nx) summary.selection.nx = nx
+    }
     if (runs('tmux-install')) {
       await step('tmux-install', process.execPath, ['ci/ensure-tmux.mjs', '--install'], { env: { ...env, CIRCLECI: 'true' } })
     }

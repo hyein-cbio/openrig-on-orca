@@ -1,0 +1,53 @@
+{
+  "name": "openrig-on-orca-plan",
+  "targets": {
+    "check-language": {
+      "executor": "nx:noop",
+      "inputs": ["allPaths"],
+      "metadata": { "tests": ["test/language.test.mjs"] }
+    },
+    "check-package": {
+      "executor": "nx:noop",
+      "inputs": ["shippedDocs", "visualizer"],
+      "metadata": { "tests": ["test/stage.test.mjs"] }
+    },
+    "check-intel-baseline": {
+      "executor": "nx:noop",
+      "inputs": ["reviewedShared", "{workspaceRoot}/test/fixtures/apple-silicon-baseline.json"],
+      "metadata": { "tests": ["test/intel-mac.test.mjs"] }
+    },
+    "check-baseline-fixture": {
+      "executor": "nx:noop",
+      "inputs": ["{workspaceRoot}/test/fixtures/apple-silicon-baseline.json"],
+      "metadata": { "tests": ["test/secrets.test.mjs"] }
+    },
+    "check-visualizer": {
+      "executor": "nx:noop",
+      "inputs": ["visualizer"],
+      "metadata": { "tests": ["test/topology.test.mjs", "test/topology-view.test.mjs"] }
+    },
+    "check-topology-client": {
+      "executor": "nx:noop",
+      "inputs": ["visualizer", "{workspaceRoot}/test/topology-client-fixture.mjs", "{workspaceRoot}/test/compile-topology-fixture.mjs"],
+      "metadata": { "tests": ["test/topology-client.test.mjs"] }
+    },
+    "check-refresh": {
+      "executor": "nx:noop",
+      "inputs": ["{workspaceRoot}/src/plugin-client.mjs", "{workspaceRoot}/src/plugin-state.mjs", "{workspaceRoot}/src/refresh-loop.mjs", "{workspaceRoot}/test/refresh-clock.mjs"],
+      "metadata": { "tests": ["test/auto-refresh.test.mjs", "test/plugin-state.test.mjs", "test/refresh-loop.test.mjs"] }
+    },
+    "check-workspace-labels": {
+      "executor": "nx:noop",
+      "inputs": ["{workspaceRoot}/src/workspace-labels.mjs"],
+      "metadata": { "tests": ["test/workspace-labels.test.mjs"] }
+    },
+    "check-shipped-docs": {
+      "executor": "nx:noop",
+      "inputs": ["shippedDocs"]
+    },
+    "check-orca-live": {
+      "executor": "nx:noop",
+      "inputs": ["visualizer"]
+    }
+  }
+}

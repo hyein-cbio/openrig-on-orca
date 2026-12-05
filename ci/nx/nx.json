@@ -1,0 +1,18 @@
+{
+  "affected": { "legacy": false },
+  "namedInputs": {
+    "allPaths": ["{workspaceRoot}/**/*"],
+    "shippedDocs": [
+      "{workspaceRoot}/README.md",
+      "{workspaceRoot}/SPEC.md",
+      "{workspaceRoot}/SECURITY.md",
+      "{workspaceRoot}/LICENSE",
+      "{workspaceRoot}/docs/**/*"
+    ],
+    "visualizer": [
+      "{workspaceRoot}/src/**/*",
+      "{workspaceRoot}/vendor/**/*",
+      "{workspaceRoot}/scripts/build-visualizer.mjs"
+    ]
+  }
+}
