@@ -9,6 +9,11 @@
       "{workspaceRoot}/LICENSE",
       "{workspaceRoot}/docs/**/*"
     ],
+    "refreshSources": [
+      "{workspaceRoot}/src/plugin-client.mjs",
+      "{workspaceRoot}/src/plugin-state.mjs",
+      "{workspaceRoot}/src/refresh-loop.mjs"
+    ],
     "visualizer": [
       "{workspaceRoot}/src/**/*",
       "{workspaceRoot}/vendor/**/*",

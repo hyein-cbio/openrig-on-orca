@@ -52,32 +52,28 @@ All core and live jobs require `macos-secret-scan` to pass. Gitleaks 8.24.3 is d
 
 The config pins `circleci/node@7.2.1`. Only npm downloads are cached, keyed by macOS/ARM64/Node/lockfile. Profiles, accounts, app runtime state and native SQLite installations are not cached across jobs.
 
-## Incremental PR validation
+## Incremental PR validation with Nx
 
-The two default live jobs run in **observe** mode on PRs: they compute a candidate plan but still run every core test and the full live workload. Review each job's `ci-results/orca/summary.json` (also printed in the job log): `selection` records the event base/head, actual and expected checkout, merge base and compared SHA ranges, changed paths, selected tests/steps, omission candidates, fallback reason if any, and the plan actually used. The top-level `steps` records completed steps and their outcomes.
+For the two default CircleCI live jobs, Nx is the only incremental planner. On PRs, the runner passes verified changed paths to `nx affected --stdin --graph=stdout` and applies the resulting plan by default. The catalog in `ci/nx/` maps paths to targets and tests; the existing CircleCI runner executes the selected checks on the correct Node and Orca versions. Nx does not execute the targets itself.
 
-After reviewing representative observations, set `OPENRIG_CI_PR_MODE=apply` under **Project Settings → Environment Variables** in CircleCI. Remove it or set it to `observe` to restore full execution while collecting plans. This setting only affects the two default PR live jobs. `main`, manual runs, `full-compatibility=true`, and the separate full-history and working-tree secret gate are unchanged.
+In CircleCI **Project Settings → Environment Variables**, set `OPENRIG_CI_PR_MODE=observe` to record the Nx plan but still run every check, or `OPENRIG_CI_PR_MODE=full` to run every check without installing Nx on PRs. Unsetting it restores `apply`. These modes do not change the separate secret gate or execution on `main`, manual runs, the full compatibility matrix, Linux, or Intel Mac CI.
 
-- Explicitly listed prose and static media use repository text checks. Shipped docs also run package/staging tests and stage on both lanes; Node 22 additionally inspects the staged plugin with the pinned Orca CLI, without launching the live sandbox.
-- UI and visualizer changes run affected core tests on both lanes. Node 22 also checks generated asset integrity during staging, runs type and plugin checks, and runs the Orca live sandbox. The reduced Orca test invocation is scoped to `src/`, so Orca does not rediscover all core tests under `test/`. Node 26 runs only the selected core tests (including package/asset integrity tests) unless another change adds checks.
-- Runtime, worker, protocol, installation and CI code, manifests or lockfiles, and shared UI/runtime modules keep both live jobs at full coverage. Mixed changes combine their required checks; unknown paths or dependencies also fall back to full execution.
+Review each job's `ci-results/orca/summary.json`: `selection` records the verified SHAs and diff ranges, changed paths, the resolved Nx version and targets when available, fallback reason, and the selected and executed tests and steps. The top-level `steps` records what completed.
 
-`ci/pr-impact.mjs` holds the reviewed path and test mapping. Update it when adding a dependency, including indirect file reads, fixtures, or generated assets. Executable examples are not prose. The selector uses the existing visualizer source list and the asset inventories from the actual compared revisions. It compares the PR merge base to the head, and for a verified two-parent merge checkout also compares the event base to that checkout. Both sides of a rename and deleted paths contribute. Missing or ambiguous history, checkout mismatch, or comparison errors never produce a reduced plan.
+- Reviewed documentation and static media run the text and packaging checks; Node 22 also inspects the staged package without launching the live sandbox.
+- Reviewed UI changes run affected core tests on both lanes. Node 22 also stages the assets, checks types and worker/plugin behavior, and runs the live sandbox. The reduced Orca test invocation is scoped to `src/` to avoid rediscovering all core tests.
+- Runtime, shared worker inputs, CI code, manifests or lockfiles, and unclassified paths require full validation. Nx installation, audit, or an incomplete or invalid graph also falls back to full validation; there is no alternate incremental planner.
 
-### Nx observation on CircleCI
+`ci/pr-paths.mjs` validates the checkout, history and eligible paths, not the test selection. It verifies generated assets against their inventories at the compared revisions, includes deletions and both sides of a rename, and compares the PR merge base to the head plus any verified merge checkout. Update `ci/nx/nx.json` and `ci/nx/project.json` when a target gains inputs such as indirect fixture reads. Keep the separate path allowlist conservative.
 
-The two default PR jobs also compare the existing plan with `nx affected --stdin --graph=stdout`. This is observation only: Nx does not execute targets, change `selection.executed`, or replace the existing PR policy's `observe`/`apply` switch. The history gate and the full execution plans on `main`, manual, and full compatibility runs are unchanged, as are the Linux jobs and Intel validation. Set `OPENRIG_CI_NX_OBSERVE=false` in CircleCI project environment variables to disable both Nx reports.
+Automatic CI records Nx results only for eligible PRs. Pushes to `main` still run the full suite without installing Nx or running synthetic fixtures.
 
-The comparison reads only the changed paths already accepted by `ci/pr-impact.mjs`. `ci/nx/` defines a single plan-only project; the observer copies its catalog to a disposable workspace outside the checkout and uses the reviewed shared baseline as a named input. An `nx` section in `selection` reports the resolved version, target and candidate test/step lists, `missingFromNx`, `additionalInNx`, and elapsed time for a successful comparison. The status is `full-guard` when the existing policy requires a full run (including changes to the Nx CI code itself) or `unavailable` if installation, audit, or graph parsing fails. Neither changes the original execution plan. Review missing checks and installation overhead on representative PRs before proposing any switch to Nx-driven execution.
+Nx is a separate CI tool, not a plugin dependency. The planner resolves `nx@latest` from the public npm registry in a disposable workspace, disables npm lifecycle scripts, and audits the temporary lockfile before invoking Nx. The scoped override replaces the affected `minimatch` range with `11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). Remove it when the latest Nx no longer declares an affected version and its standalone audit passes. No Nx Cloud, task result cache, checked-in Nx lockfile, or new credentials are needed.
 
-On `main` pushes, the same two jobs also write `selection.nxParity` to their `ci-results/orca/summary.json` artifacts. This runs both planners on three synthetic PRs: documentation only, visualizer CSS only, and both together. It uses one audited Nx installation per job. `scope: synthetic-pr` distinguishes this evidence from a comparison of the push's actual diff, which is still validated in full. `status: match` means that every case has identical test and step lists between the two methods. `different` includes the missing and additional items, and `unavailable` means at least one case could not be compared. These statuses are diagnostic and do not change the full execution plan or job result.
-
-Nx is a separate CI tool, not a plugin dependency. The observer resolves `nx@latest` from the public npm registry with lifecycle scripts disabled and audits the temporary lockfile before invoking Nx. The temporary override only replaces the affected `minimatch` range with `11.0.10` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w)). Remove it when the latest Nx no longer declares an affected version and its standalone audit passes. No Nx Cloud, task result cache, checked-in Nx lockfile, or new credentials are needed.
-
-Ordinary tests cover the observer without downloading Nx. To also test the real registry install, audit and target graph locally:
+The real Nx smoke tests are opt-in. Run them locally to check the registry install, audit, and target graph:
 
 ```sh
-OPENRIG_TEST_NX=true node --test test/ci-nx.test.mjs
+OPENRIG_TEST_NX=true node --test test/ci-nx.test.mjs test/ci-impact.test.mjs
 ```
 
 ## Pinned Orca bootstrap

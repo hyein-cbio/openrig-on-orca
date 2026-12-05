@@ -69,70 +69,61 @@ function plannedSteps({ live, packaging, inspect, installTmux, rigTarget, scoped
   ]
 }
 
+const isDefaultLiveCell = (suite, version, rigTarget) => suite === 'orca' && rigTarget === 'supported' && [NODES[0], '26'].includes(version)
+
+function completeNxPlan(nx, { scopes, paths }, tests) {
+  const targets = new Set(nx.targets)
+  if (!nx.tests?.includes('test/language.test.mjs') || !nx.tests.every(file => tests.includes(file))) return false
+  if (!targets.has('check-language') || (targets.size === 1 && paths.some(file => file !== 'AGENTS.md'))) return false
+  // Verified scopes can veto a partial graph, not supply an alternate incremental plan.
+  if (scopes.shippedDocs && (!targets.has('check-shipped-docs') || !targets.has('check-package'))) return false
+  if (scopes.visualizer && !['check-orca-live', 'check-package', 'check-topology-client', 'check-visualizer'].every(target => targets.has(target))) return false
+  return !scopes.sharedBaseline || targets.has('check-intel-baseline')
+}
+
 export async function planCi({ suite, version, rigTarget, installTmux, tests, checkout, cwd, env, metadata = process.env,
-  select = async options => (await import('./pr-impact.mjs')).selectPrImpact(options),
+  readPaths = async options => (await import('./pr-paths.mjs')).readPrPaths(options),
+  affected = async options => (await import('./nx/affected.mjs')).affectedPlan(options),
 }) {
   const all = { tests, steps: plannedSteps({ live: suite === 'orca', installTmux, rigTarget }) }
-  if (metadata.OPENRIG_CI_EVENT !== 'pull_request' || suite !== 'orca' || rigTarget !== 'supported' ||
-      ![NODES[0], '26'].includes(version)) return { mode: 'full', executed: all }
+  if (metadata.OPENRIG_CI_EVENT !== 'pull_request' || !isDefaultLiveCell(suite, version, rigTarget)) return { mode: 'full', executed: all }
 
-  const mode = metadata.OPENRIG_CI_PR_MODE || 'observe'
+  const requestedMode = metadata.OPENRIG_CI_PR_MODE || 'apply'
+  if (requestedMode === 'full') return { mode: 'full', fallbackReason: 'configured-full', executed: all }
   const base = metadata.OPENRIG_CI_PR_BASE, head = metadata.OPENRIG_CI_PR_HEAD
   const expectedCheckout = metadata.OPENRIG_CI_CHECKOUT
   const validSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) ? value : null
   const comparison = { base: validSha(base), head: validSha(head), expectedCheckout: validSha(expectedCheckout), checkout: validSha(checkout) }
-  let impact, selected
+  let impact, nx, selected = all, fallbackReason = null, failure = 'pr-path-error'
   try {
-    impact = !['observe', 'apply'].includes(mode) ? { reason: 'invalid-pr-mode' }
-      : await select({ base, head, expectedCheckout, checkout, tests, cwd, env })
-    const node22 = version === NODES[0]
-    selected = impact.reason ? all : {
-      tests: impact.tests,
-      steps: plannedSteps({ live: node22 && impact.ui, packaging: impact.packaging,
-        inspect: node22 && impact.packaging, installTmux, rigTarget, scopedTests: true }),
+    if (!['observe', 'apply'].includes(requestedMode)) fallbackReason = 'invalid-pr-mode'
+    else {
+      impact = await readPaths({ base, head, expectedCheckout, checkout, cwd, env })
+      fallbackReason = impact.reason ?? null
+      if (!fallbackReason) {
+        failure = 'nx-plan-error'
+        nx = await affected({ paths: impact.paths, tests, cwd, env })
+        if (nx.status !== 'selected') fallbackReason = nx.reason ?? failure
+        else if (nx.cleanupFailed) fallbackReason = 'nx-cleanup-failed'
+        else if (!completeNxPlan(nx, impact, tests)) fallbackReason = 'nx-incomplete-plan'
+        else {
+          const node22 = version === NODES[0]
+          const packaging = nx.targets.includes('check-shipped-docs')
+          selected = { tests: nx.tests, steps: plannedSteps({
+            live: node22 && nx.targets.includes('check-orca-live'), packaging, inspect: node22 && packaging,
+            installTmux, rigTarget, scopedTests: true,
+          }) }
+        }
+      }
     }
-    if (!selected.tests.length || !selected.tests.every(file => tests.includes(file))) throw new Error('Invalid selected tests')
-  } catch {
-    impact = { reason: 'selector-error' }
-    selected = all
-  }
+  } catch { fallbackReason = failure }
+  const mode = fallbackReason ? 'full' : requestedMode
   return {
-    mode: ['observe', 'apply'].includes(mode) ? mode : 'full', comparison: impact.comparison ?? comparison,
-    paths: impact.paths ?? [], fallbackReason: impact.reason ?? null, ...(impact.details ? { details: impact.details } : {}),
-    selected,
+    method: 'nx', mode, comparison: impact?.comparison ?? comparison, paths: impact?.paths ?? [], fallbackReason,
+    ...(impact?.details ? { details: impact.details } : {}), ...(nx ? { nx } : {}), selected,
     omitted: { tests: tests.filter(file => !selected.tests.includes(file)), steps: all.steps.filter(step => !selected.steps.includes(step)) },
     executed: mode === 'apply' ? selected : all,
   }
-}
-
-export async function compareNxPlan({ selection, version, rigTarget, installTmux, tests, cwd, env,
-  observe = async options => (await import('./nx/observe.mjs')).observeNx(options),
-}) {
-  if (!selection.comparison) return null // Not a default PR cell.
-  if (selection.fallbackReason) return { status: 'full-guard', reason: selection.fallbackReason }
-  try {
-    const nx = await observe({ paths: selection.paths, tests, cwd, env })
-    if (nx.status !== 'compared') return nx
-    const { tests: nxTests, ...evidence } = nx
-    const node22 = version === NODES[0]
-    const packaging = nx.targets.includes('check-shipped-docs')
-    const candidate = { tests: nxTests, steps: plannedSteps({
-      live: node22 && nx.targets.includes('check-orca-live'), packaging, inspect: node22 && packaging,
-      installTmux, rigTarget, scopedTests: true,
-    }) }
-    const difference = (from, to) => ({ tests: from.tests.filter(test => !to.tests.includes(test)),
-      steps: from.steps.filter(step => !to.steps.includes(step)) })
-    return { ...evidence, candidate, missingFromNx: difference(selection.selected, candidate),
-      additionalInNx: difference(candidate, selection.selected) }
-  } catch {
-    return { status: 'unavailable', reason: 'nx-observer-error' }
-  }
-}
-
-export function shouldProbeNxParity({ suite, version, rigTarget, metadata = process.env }) {
-  return metadata.OPENRIG_CI_NX_OBSERVE === 'true' && metadata.OPENRIG_CI_EVENT === 'push' &&
-    metadata.OPENRIG_CI_PUSH_REF === 'refs/heads/main' && suite === 'orca' && rigTarget === 'supported' &&
-    [NODES[0], '26'].includes(version)
 }
 
 export async function runCi(argv) {
@@ -163,23 +154,9 @@ export async function runCi(argv) {
     summary.source = (await exec('git', ['rev-parse', 'HEAD'], { cwd: root, env })).stdout.trim()
     const tests = (await readdir(path.join(root, 'test'))).filter(p => p.endsWith('.test.mjs')).sort().map(p => `test/${p}`)
     const installTmux = argv.includes('--install-tmux') && process.env.CIRCLECI === 'true'
+    await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
     summary.selection = await planCi({ suite, version, rigTarget, installTmux, tests, checkout: summary.source, cwd: root, env })
     const runs = name => summary.selection.executed.steps.includes(name)
-    await step('source-secrets', process.execPath, ['scripts/scan-secrets.mjs'])
-    if (process.env.OPENRIG_CI_NX_OBSERVE === 'true') {
-      const nx = await compareNxPlan({ selection: summary.selection, version, rigTarget, installTmux, tests, cwd: root, env })
-      if (nx) summary.selection.nx = nx
-    }
-    if (shouldProbeNxParity({ suite, version, rigTarget })) {
-      console.log('CI: compare Nx and legacy plans on synthetic PR fixtures')
-      try {
-        const { probeNxParity } = await import('./nx/parity.mjs')
-        summary.selection.nxParity = await probeNxParity({ suite, version, rigTarget, installTmux, tests, cwd: root, env,
-          plan: planCi, compare: compareNxPlan })
-      } catch {
-        summary.selection.nxParity = { scope: 'synthetic-pr', status: 'unavailable', reason: 'nx-parity-observer-error' }
-      }
-    }
     if (runs('tmux-install')) {
       await step('tmux-install', process.execPath, ['ci/ensure-tmux.mjs', '--install'], { env: { ...env, CIRCLECI: 'true' } })
     }

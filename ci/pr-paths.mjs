@@ -18,39 +18,22 @@ const packagedDocs = new Set([
 // Narrow UI scope is the intersection of this reviewed list and the build inventory.
 // Other src files (including shared build inputs like pods, report-preview, seat-tasks
 // and example-story) affect worker/runtime behavior and must run the full live matrix lanes.
-const uiSources = new Map(Object.entries({
-  'src/pi-live-controller.ts': [],
-  'src/pi-live-view.ts': [],
-  'src/pi-live.css': [],
-  'src/plugin-client.mjs': ['auto-refresh', 'plugin-state'],
-  'src/plugin-state.mjs': ['auto-refresh', 'plugin-state'],
-  'src/plugin.css': [],
-  'src/plugin.html': [],
-  'src/refresh-loop.mjs': ['auto-refresh', 'plugin-state', 'refresh-loop'],
-  'src/topology-client.mjs': [],
-  'src/topology-view.mjs': [],
-  'src/topology.css': [],
-  'src/topology.html': [],
-  'src/topology.mjs': [],
-  'src/workspace-labels.mjs': ['workspace-labels'],
-}))
-// Includes files read through stage, the asset inventory and preview, and the
-// topology/client bundle loaded by tests, not just direct imports.
-const uiTests = ['stage', 'topology', 'topology-client', 'topology-view']
+const uiSources = new Set([
+  'src/pi-live-controller.ts', 'src/pi-live-view.ts', 'src/pi-live.css', 'src/plugin-client.mjs',
+  'src/plugin-state.mjs', 'src/plugin.css', 'src/plugin.html', 'src/refresh-loop.mjs', 'src/topology-client.mjs',
+  'src/topology-view.mjs', 'src/topology.css', 'src/topology.html', 'src/topology.mjs', 'src/workspace-labels.mjs',
+])
 const buildInputs = new Set(visualizerInputs)
 const uiBuildInputs = new Set([
   'scripts/build-visualizer.mjs', ...visualizerInputs.filter(file => file.startsWith('vendor/')),
 ])
 const baselinePath = 'test/fixtures/apple-silicon-baseline.json'
-const fixtureConsumers = new Map([
-  ['test/compile-topology-fixture.mjs', ['topology-client']],
-  ['test/topology-client-fixture.mjs', ['topology-client']],
-  ['test/refresh-clock.mjs', ['auto-refresh', 'refresh-loop']],
-  [baselinePath, ['intel-mac', 'secrets']],
+const reviewedFixtures = new Set([
+  'test/compile-topology-fixture.mjs', 'test/topology-client-fixture.mjs', 'test/refresh-clock.mjs', baselinePath,
 ])
 const fullPaths = new Set([
   '.gitattributes', '.gitignore', 'package.json', 'package-lock.json', 'orca-plugin.json', 'tsconfig.json',
-  'docs/verification/intel-macos.json', 'test/ci-impact.test.mjs', 'test/ci.test.mjs',
+  'docs/verification/intel-macos.json', 'test/ci-impact.test.mjs', 'test/ci-nx.test.mjs', 'test/ci.test.mjs',
 ])
 const assetPrefix = 'src/visualizer/'
 
@@ -83,7 +66,7 @@ function readInventory(json, list) {
   return new Set(files)
 }
 
-export async function selectPrImpact({ base, head, expectedCheckout, checkout, tests, cwd, env,
+export async function readPrPaths({ base, head, expectedCheckout, checkout, cwd, env,
   git = async args => new TextDecoder('utf-8', { fatal: true }).decode((await exec('git', ['--no-replace-objects', ...args], {
     cwd, env, encoding: 'buffer', timeout: 15000, maxBuffer: 4 * 1024 * 1024,
   })).stdout),
@@ -132,31 +115,24 @@ export async function selectPrImpact({ base, head, expectedCheckout, checkout, t
 
     const baseline = readInventory(await git(['show', `${checkout}:${baselinePath}`]), false)
     const inventories = new Map()
-    const selected = new Set(['language']) // Reads all repository-owned text and filenames.
-    let ui = false, packaging = false
+    // These scopes can reject an incomplete graph; they never add tests or choose execution steps.
+    const scopes = { shippedDocs: false, visualizer: false, sharedBaseline: false }
     for (const { file, sha } of changed) {
-      if (baseline.has(file)) selected.add('intel-mac')
-      if (file === 'AGENTS.md') continue
+      if (baseline.has(file) || file === baselinePath) scopes.sharedBaseline = true
+      if (file === 'AGENTS.md' || reviewedFixtures.has(file)) continue
       if (packagedDocs.has(file)) {
-        packaging = true
-        selected.add('stage')
-      } else if (fixtureConsumers.has(file)) {
-        for (const test of fixtureConsumers.get(file)) selected.add(test)
+        scopes.shippedDocs = true
       } else if (uiSources.has(file) || uiBuildInputs.has(file) || file.startsWith(assetPrefix)) {
         if (file.startsWith(assetPrefix) && file !== `${assetPrefix}assets.json`) {
           if (!inventories.has(sha)) inventories.set(sha, readInventory(await git(['show', `${sha}:${assetPrefix}assets.json`]), true))
           if (!inventories.get(sha).has(file.slice(assetPrefix.length))) return full('uninventoried-visualizer-asset', [file])
         }
-        ui = true
-        for (const test of [...uiTests, ...(uiSources.get(file) ?? [])]) selected.add(test)
+        scopes.visualizer = true
       } else return full('unclassified-path', [file])
     }
-    const selectedTests = sorted([...selected].map(name => `test/${name}.test.mjs`))
-    const missingTests = selectedTests.filter(file => !tests.includes(file))
-    if (missingTests.length) return full('missing-mapped-test', missingTests)
-    return { comparison, paths, tests: selectedTests, ui, packaging }
+    return { comparison, paths, scopes }
   } catch {
     // Do not echo arbitrary Git stderr, manifest contents, or inherited environment into CI artifacts.
-    return full('selector-error')
+    return full('pr-path-error')
   }
 }

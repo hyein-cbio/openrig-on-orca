@@ -33,8 +33,18 @@
     },
     "check-refresh": {
       "executor": "nx:noop",
-      "inputs": ["{workspaceRoot}/src/plugin-client.mjs", "{workspaceRoot}/src/plugin-state.mjs", "{workspaceRoot}/src/refresh-loop.mjs", "{workspaceRoot}/test/refresh-clock.mjs"],
-      "metadata": { "tests": ["test/auto-refresh.test.mjs", "test/plugin-state.test.mjs", "test/refresh-loop.test.mjs"] }
+      "inputs": ["refreshSources", "{workspaceRoot}/test/refresh-clock.mjs"],
+      "metadata": { "tests": ["test/auto-refresh.test.mjs"] }
+    },
+    "check-plugin-state": {
+      "executor": "nx:noop",
+      "inputs": ["refreshSources"],
+      "metadata": { "tests": ["test/plugin-state.test.mjs"] }
+    },
+    "check-refresh-loop": {
+      "executor": "nx:noop",
+      "inputs": ["{workspaceRoot}/src/refresh-loop.mjs", "{workspaceRoot}/test/refresh-clock.mjs"],
+      "metadata": { "tests": ["test/refresh-loop.test.mjs"] }
     },
     "check-workspace-labels": {
       "executor": "nx:noop",
