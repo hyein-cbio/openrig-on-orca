@@ -9,7 +9,7 @@ import { createPiLiveView } from './pi-live-view.ts'
 import { displayPodSnapshot, observeTopologySource, setReportReader, setPiLiveAction, updateObservationFreshness } from './topology-client.mjs'
 
 const $ = id => document.getElementById(id)
-const VIEWS = ['preparation', 'dashboard', 'messages']
+const VIEWS = ['preparation', 'dashboard']
 const text = (id, value) => { $(id).textContent = value ?? '' }
 const show = (id, visible) => { $(id).hidden = !visible }
 function element(tag, value, className) {
@@ -51,7 +51,7 @@ const bridge = window.orca?.plugin?.request ? (name, input, options) => window.o
 let ageTimer = null, disposed = false
 const session = createPluginSession(bridge, render)
 const liveRoot = $('pi-live'), liveView = createPiLiveView(liveRoot), liveVisible = () => session.state.autoRefresh?.visible === true
-const canStartFollowing = () => !session.state.plan && session.state.busyKind !== 'operation'
+const canStartFollowing = () => !session.state.plan && (!session.state.busy || session.state.busyKind === 'read')
 function liveConnection(state, pod) {
   const connection = state.inventory?.connection
   if (!state.host || state.view !== 'dashboard' || state.diagramSource !== 'inventory' || session.dirty() || !session.selectedReachable() || !connection || connection.source !== state.inventorySource || !pod || state.observation.seatsError || state.observation.missing || state.observation.identityChanged) return null
@@ -65,7 +65,10 @@ function liveScope(key) {
   if (!runtime) return null
   return { scope: { source: connection.source, instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session, ...(runtime === 'pi' ? {} : { runtime }) }, label: `${seat.rigName} / ${seat.logicalId} · ${seat.session}` }
 }
-const live = createPiLiveController(bridge, { ...liveView, hide() {
+const live = createPiLiveController(bridge, { ...liveView, status(message, restart) {
+  liveView.status(message, restart)
+  renderLiveComposer(session.state)
+}, hide() {
   const heldFocus = liveRoot.contains(document.activeElement)
   liveView.hide()
   if (heldFocus) queueMicrotask(() => {
@@ -75,7 +78,10 @@ const live = createPiLiveController(bridge, { ...liveView, hide() {
 } }, scope => JSON.stringify(liveScope(scope.seatKey)?.scope) === JSON.stringify(scope), liveVisible, { canOpen: canStartFollowing })
 const canOpenLive = key => liveVisible() && canStartFollowing() && Boolean(liveScope(key))
 let liveOpener = null
-const openLive = (key, button) => { const target = liveScope(key); if (target && live.open(target.scope, target.label)) { liveOpener = { button, scope: target.scope }; liveView.focus() } }
+const openLive = (key, button) => {
+  const target = liveScope(key)
+  if (target && live.open(target.scope, target.label)) { liveOpener = { button, scope: target.scope }; render(session.state); liveView.focus() }
+}
 function restoreLiveFocus() {
   const view = session.state.view, tab = $(`view-${view}`)
   const fallback = tab.disabled ? $(`${view}-view`) : tab
@@ -87,14 +93,43 @@ function restoreLiveFocus() {
   const target = sameScope && usable(liveOpener.button) ? liveOpener.button : replacement || fallback
   liveOpener = null; target.focus()
 }
-$('pi-live-close').addEventListener('click', live.close)
+$('pi-live-close').addEventListener('click', () => {
+  if (session.state.busy && session.state.busyKind !== 'read') return
+  live.close(); render(session.state)
+})
 $('pi-live-resume').addEventListener('click', () => { if (live.resume()) liveView.focus() })
 $('fx-live-preview-toggle').addEventListener('click', live.toggleTerminalPreview)
+const liveMessageTarget = () => {
+  const target = live.target()
+  return target?.verified && liveVisible() ? target.scope : null
+}
+function sendLiveMessage() {
+  const scope = liveMessageTarget()
+  if (scope && session.canSendLiveMessage(scope)) {
+    $('live-message-text').focus()
+    void session.sendLiveMessage(scope)
+  }
+}
+$('live-message-text').addEventListener('input', event => {
+  const scope = liveMessageTarget()
+  if (scope) session.editLiveMessage(scope, event.target.value)
+  renderLiveComposer(session.state)
+})
+$('live-message-text').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (!event.repeat && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) sendLiveMessage()
+})
+$('live-message-send').addEventListener('click', sendLiveMessage)
+$('live-request-check').addEventListener('click', () => {
+  const scope = live.target()?.scope
+  if (scope) void session.checkLiveMessage(scope)
+})
 let renderedInventory, renderedPodKey, renderedDiagramSource, renderedRelations, renderedObservation, renderedUserReports, renderedReviewId
 observeTopologySource(source => session.setDiagramSource(source))
 setReportReader((key, signal) => session.readReport(key, signal))
-const inputBindings = { 'instruction-recipient': 'instructionSeat', 'instruction-text': 'instruction', 'task-recipient': 'taskSeat', 'task-summary': 'summary', 'task-body': 'body', 'team-spec': 'spec' }
-for (const [id, key] of Object.entries(inputBindings)) $(id).addEventListener(['instruction-recipient', 'task-recipient'].includes(id) ? 'change' : 'input', event => session.editInput(key, event.target.value))
+const inputBindings = { 'instruction-text': 'instruction', 'task-recipient': 'taskSeat', 'task-summary': 'summary', 'task-body': 'body', 'team-spec': 'spec' }
+for (const [id, key] of Object.entries(inputBindings)) $(id).addEventListener(id === 'task-recipient' ? 'change' : 'input', event => session.editInput(key, event.target.value))
 for (const [key, label] of CONFIG_FIELDS) {
   const field = element('div'), caption = element('label', label), input = document.createElement('input')
   input.id = `config-${key}`; input.maxLength = 4096; caption.htmlFor = input.id
@@ -114,7 +149,11 @@ for (const view of VIEWS) {
 $('plugin-workspace').addEventListener('change', event => session.selectWorkspace(event.target.value))
 $('plugin-provider').addEventListener('change', event => session.editConfig('provider', event.target.value))
 $('startup-risk').addEventListener('change', event => session.acknowledge(event.target.checked))
-for (const button of document.querySelectorAll('[data-operation]')) button.addEventListener('click', () => session.prepare(button.dataset.operation, button.dataset.consoleSource ? { consoleSource: button.dataset.consoleSource } : {}))
+for (const button of document.querySelectorAll('[data-operation]')) button.addEventListener('click', async () => {
+  const action = button.dataset.operation
+  await session.prepare(action, button.dataset.consoleSource ? { consoleSource: button.dataset.consoleSource } : {})
+  if (action === 'send-message' && session.state.plan?.action === action) $('review-title').focus()
+})
 $('scan-environment').addEventListener('click', session.scan)
 $('save-provider').addEventListener('click', session.save)
 $('save-paths').addEventListener('click', session.save)
@@ -128,11 +167,12 @@ $('auto-refresh').addEventListener('change', event => session.setAutoRefresh(eve
 $('dashboard-pod').addEventListener('change', event => { if (session.selectPod(event.target.value)) void session.refreshRelations() })
 $('pod-instance-source').addEventListener('change', event => { void session.selectInventorySource(event.target.value) })
 $('connect-pod-instance').addEventListener('click', session.connectInventory)
-$('messages-dashboard').addEventListener('click', () => {
-  if (session.switchView('dashboard')) ($('dashboard-pod').disabled ? $('view-dashboard') : $('dashboard-pod')).focus()
+$('seat-message-close').addEventListener('click', () => {
+  const key = session.state.input.instructionSeat
+  if (!session.selectMessageSeat('')) return
+  const opener = Array.from($('live-seats').querySelectorAll('[data-message-seat]')).find(b => b.dataset.messageSeat === key && !b.disabled)
+  ;(opener || $('view-dashboard')).focus()
 })
-$('messages-refresh').addEventListener('click', () => session.refreshPods())
-$('messages-connect').addEventListener('click', session.connectInventory)
 $('reporting-seat').addEventListener('change', event => session.selectReportingSeat(event.target.value))
 $('user-report-sources').addEventListener('input', event => session.editRequestSources(event.target.value))
 $('load-user-reports').addEventListener('click', session.loadUserReports)
@@ -141,7 +181,11 @@ $('topology-stage').after($('yaml-tools'))
 $('restore-pod-diagram').addEventListener('click', () => { $('yaml-tools').open = false; session.setDiagramSource('inventory') })
 $('refresh-examples').addEventListener('click', session.refreshSeats)
 $('confirm-operation').addEventListener('click', session.confirm)
-$('cancel-operation').addEventListener('click', session.cancel)
+$('cancel-operation').addEventListener('click', () => {
+  const wasMessage = session.state.plan?.action === 'send-message'
+  session.cancel()
+  if (wasMessage && !$('seat-message').hidden && !$('instruction-text').disabled) $('instruction-text').focus()
+})
 $('reveal-terminal').addEventListener('click', session.reveal)
 $('check-task').addEventListener('click', session.checkTask)
 $('example-previous').addEventListener('click', () => session.step(-1))
@@ -190,7 +234,8 @@ function renderSeats(state) {
   text('selected-pod-heading', pod ? `Seats · ${pod.label}` : 'Seats')
   const list = $('live-seats'), active = document.activeElement
   const liveSeatToRefocus = list.contains(active) ? active.dataset?.liveSeat : null
-  const restoreFocus = replacement => { if (liveSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
+  const messageSeatToRefocus = list.contains(active) ? active.dataset?.messageSeat : null
+  const restoreFocus = replacement => { if (liveSeatToRefocus || messageSeatToRefocus) (replacement || $('view-dashboard')).focus({ preventScroll: true }) }
   if (!pod || !rows.length) {
     list.replaceChildren(element('p', !pod ? 'Choose a pod to view seats.' : 'No seats observed.'))
     restoreFocus(); return
@@ -203,6 +248,16 @@ function renderSeats(state) {
       const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !liveSeatRuntime(seat)
       button.addEventListener('click', () => openLive(seat.key, button))
       if (seat.key === liveSeatToRefocus && !button.disabled) replacement = button
+      card.append(button)
+    }
+    if (canQueueTask(seat)) {
+      const button = element('button', 'Message'); button.type = 'button'; button.dataset.messageSeat = seat.key
+      button.disabled = !session.canSelectMessageSeat(seat.key)
+      button.setAttribute('aria-label', `Message ${seat.logicalId}`)
+      button.setAttribute('aria-controls', 'seat-message')
+      button.setAttribute('aria-expanded', String(state.input.instructionSeat === seat.key && !state.plan))
+      button.addEventListener('click', () => { if (session.selectMessageSeat(seat.key)) $('instruction-text').focus() })
+      if (seat.key === messageSeatToRefocus && !button.disabled) replacement = button
       card.append(button)
     }
     return card
@@ -235,28 +290,17 @@ function displayUserReportSnapshot(data, error = '') {
     return card
   }))
 }
-function renderMessages(state) {
-  const pod = session.selectedPod(), connection = state.inventory?.connection, recipient = session.podSeats().find(s => s.key === state.input.instructionSeat), eligible = session.podSeats().filter(canQueueTask)
-  text('messages-context', pod && connection ? `${pod.label} · ${connection.endpoint}\nSeats: ${state.observation.seatsAt ? new Date(state.observation.seatsAt).toLocaleString() : 'unverified'}${recipient ? `\nRecipient: ${recipient.logicalId} · ${recipient.runtime} · ${recipient.status} / ${recipient.activity}` : ''}` : '')
-  const reasons = []
-  if (!pod) reasons.push('Choose a pod in Dashboard.')
-  if (state.diagramSource !== 'inventory') reasons.push('Exit YAML preview in Dashboard.')
-  if (session.dirty()) reasons.push('Save configuration first.')
-  if (state.observation.seatsError || state.observation.missing) reasons.push('Refresh recipients.')
-  if (pod && !connection.matchesConfigured) reasons.push('Connect this instance above.')
-  if (!state.workspaceId) reasons.push('Choose an output workspace.')
-  if (pod && !eligible.length) reasons.push('No running recipient. Check seats in Dashboard.')
-  show('messages-routing', Boolean(pod && connection && !connection.matchesConfigured))
-  $('messages-connect').disabled = !state.host || state.busy || session.dirty() || Boolean(state.observation.seatsError)
-  show('message-target', Boolean(pod))
-  show('recipient-picker', Boolean(pod))
-  show('messages-dashboard', !pod)
-  $('messages-refresh').disabled = !state.host || state.busy || session.dirty() || !pod
-  $('messages-dashboard').disabled = state.busy && state.busyKind !== 'read'
-  const issue = !state.host ? 'Open this panel inside Orca.' : state.busy || state.autoRefresh?.inFlight ? 'Checking the current request…' : reasons[0] || (!state.env?.snapshot.installed ? 'Verify the environment in Preparation.' : !recipient ? 'Choose a running recipient.' : !canQueueTask(recipient) ? 'This seat is not ready to receive. Refresh recipients.' : instructionTextError(state.input.instruction))
-  text('message-send-status', issue || '')
-  $('message-send-status').classList.toggle('safety-note', Boolean(issue))
-  document.querySelector('[data-operation="send-message"]').title = issue || 'Review this message'
+function renderSeatMessage(recipient, state) {
+  show('seat-message', Boolean(recipient && !state.plan))
+  if (!recipient || state.plan) return
+  text('seat-message-target', `Message ${recipient.logicalId}`)
+  $('seat-message-close').disabled = state.busy
+  const issue = state.busy || state.autoRefresh?.inFlight ? 'Checking…'
+    : !session.podConnected() || !canQueueTask(recipient) ? 'Refresh the selected seat or reconnect the instance.'
+    : !state.workspaceId ? 'Choose an output workspace.'
+    : !state.env?.snapshot.installed ? 'Check the environment in Preparation.'
+    : state.input.instruction ? instructionTextError(state.input.instruction) || '' : ''
+  text('message-send-status', issue)
 }
 function renderExamples(state) {
   const step = EXAMPLE_STEPS[state.step]
@@ -271,9 +315,43 @@ function renderExamples(state) {
     return card
   }))
 }
+function renderLiveComposer(state) {
+  const target = live.target(), scope = target?.scope, verified = Boolean(liveMessageTarget())
+  const showInput = Boolean(target && (!scope.runtime || scope.runtime === 'pi') && !state.plan)
+  show('live-message-controls', showInput)
+  $('pi-live-close').disabled = state.busy && state.busyKind !== 'read'
+  if (!showInput) return
+  const recipient = session.liveMessageRecipient(scope), draft = session.liveMessageText(scope)
+  const field = $('live-message-text'), latest = session.liveMessageStatus(scope)
+  inputValue('live-message-text', draft)
+  const label = recipient ? `Message ${recipient.logicalId}` : 'Message this seat'
+  if ($('live-message-label').textContent !== label) text('live-message-label', label)
+  const issue = session.liveMessageError(scope) || (verified && !state.inventory?.connection.matchesConfigured ? 'Connect this instance to send.'
+    : verified && !recipient ? 'This seat can’t receive messages right now.'
+    : verified && !state.env?.snapshot.installed ? 'Check the environment in Preparation.'
+    : draft ? instructionTextError(draft) || '' : '')
+  if ($('live-message-status').textContent !== issue) text('live-message-status', issue)
+  field.disabled = !recipient || !verified
+  field.readOnly = state.busy
+  $('live-message-send').disabled = !verified || !session.canSendLiveMessage(scope)
+  show('live-message-result', Boolean(latest))
+  if (!latest) return
+  const { task, phase } = latest
+  if ($('live-request-message').textContent !== latest.message) text('live-request-message', latest.message)
+  const labels = { pending: 'Queued', 'in-progress': 'In progress', done: 'Done', blocked: 'Blocked', failed: 'Failed', denied: 'Denied', canceled: 'Canceled', 'handed-off': 'Handed off' }
+  const status = phase === 'sending' ? 'Sending…' : phase === 'checking' ? 'Checking…' : task.registration === 'verified' ? labels[task.state] || 'Registered' : 'Status unknown'
+  if ($('live-request-state').textContent !== status) text('live-request-state', status)
+  $('live-request-check').textContent = task.registration === 'verified' ? 'Refresh status' : 'Check status'
+  show('live-request-check', task.registration !== 'verified' || !['done', 'denied', 'canceled', 'handed-off'].includes(task.state))
+  $('live-request-check').disabled = state.busy || session.dirty() || !session.podConnected()
+  show('live-request-reply', Boolean(task.resolution))
+  const reply = task.resolution?.body || ''
+  if ($('live-request-reply-body').textContent !== reply) text('live-request-reply-body', reply)
+  text('live-request-reply-label', task.resolution?.truncated ? 'Reply (truncated)' : 'Reply')
+}
 function renderReview(state) {
   const plan = state.plan
-  show('plugin-review', Boolean(plan)); show('preparation-actions', !plan); show('dashboard-actions', !plan && Boolean(session.selectedPod())); show('messages-actions', !plan && Boolean(session.selectedPod()))
+  show('plugin-review', Boolean(plan)); show('preparation-actions', !plan); show('dashboard-actions', !plan && Boolean(session.selectedPod()))
   if (!plan) { renderedReviewId = null; return }
   if (renderedReviewId !== plan.id) { $('review-effects').open = !plan.instruction; renderedReviewId = plan.id }
   text('review-title', plan.instruction ? 'Review message' : `Review · ${plan.title}`)
@@ -323,13 +401,15 @@ function render(state) {
     show(`${view}-view`, selected)
     show(`${view}-context-bar`, selected)
   }
-  show('plugin-preview', !hosted); show('plugin-progress', waiting)
+  show('plugin-preview', !hosted); show('plugin-progress', waiting && state.busyKind !== 'live-send')
   for (const [id, message] of [['plugin-error', state.error], ['plugin-notice', state.notice], ['plugin-warning', state.warning]]) { text(id, message); show(id, Boolean(message)) }
   show('plugin-dirty', dirty)
-  const destination = $('workspace-destination-control'), destinationHost = $(state.view === 'messages' ? 'messages-destination' : state.view === 'dashboard' ? session.selectedPod() ? 'seat-start-destination' : 'dashboard-destination' : 'preparation-destination')
+  const recipient = state.view === 'dashboard' ? session.podSeats().find(s => s.key === state.input.instructionSeat) : null
+  const messageDestination = recipient && !state.plan
+  const destination = $('workspace-destination-control'), destinationHost = $(state.view === 'dashboard' ? messageDestination ? 'seat-message-destination' : session.selectedPod() ? 'seat-start-destination' : 'dashboard-destination' : 'preparation-destination')
   show('dashboard-terminal-destination', !session.selectedPod())
   if (destination.parentElement !== destinationHost) destinationHost.append(destination)
-  text('plugin-workspace-label', state.view === 'messages' ? 'Workspace for send result (required)' : 'Output workspace')
+  text('plugin-workspace-label', messageDestination ? 'Workspace for send result (required)' : 'Output workspace')
   choices('plugin-workspace', workspaceOptions(env?.workspaces || []), state.workspaceId, 'Choose a workspace'); $('plugin-workspace').disabled = waiting || !env
   choices('dashboard-pod', (state.inventory?.pods || []).map(pod => ({ value: pod.key, label: `${pod.label} · ${pod.seatCount} seats` })), state.podKey, state.inventory ? 'Choose an actual OpenRig rig / pod' : 'No verified native pod inventory')
   $('dashboard-pod').disabled = waiting || !state.inventory || dirty
@@ -378,14 +458,12 @@ function render(state) {
   $('check-instance').disabled = !hosted || waiting || dirty || !env
   text('configured-instance', env ? `Plugin operation routing: ${env.config.instanceHome || `${env.config.root}/instance`} · http://127.0.0.1:${env.config.daemonPort}\nCLI: ${snapshot?.tools.rig || 'unavailable'} · ${snapshot?.rigVersion || 'unverified version'}` : '')
   $('refresh-examples').disabled = !hosted || waiting || dirty || !snapshot?.installed
-  choices('instruction-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime} · ${s.activity}`, disabled: !canQueueTask(s) })), state.input.instructionSeat, 'Choose one existing running agent')
   choices('task-recipient', session.podSeats().map(s => ({ value: s.key, label: `${s.rigName} / ${s.logicalId} · ${s.runtime}`, disabled: !canQueueTask(s) })), state.input.taskSeat, 'Choose one existing running agent')
   for (const [id, key] of Object.entries(inputBindings)) { if (!id.endsWith('recipient')) inputValue(id, state.input[key]); $(id).disabled = waiting || dirty || !hosted }
-  if (state.plan) $('instruction-recipient').disabled = true
   for (const button of document.querySelectorAll('[data-operation]')) button.disabled = !session.canPrepare(button.dataset.operation, button.dataset)
   live.sync(); setPiLiveAction(openLive, canOpenLive)
   $('pi-live-resume').disabled = !canStartFollowing()
-  renderSeatStarts(state); renderSeats(state); renderUserReports(state); renderMessages(state); renderExamples(state); renderReview(state)
+  renderSeatStarts(state); renderSeats(state); renderUserReports(state); renderSeatMessage(recipient, state); renderExamples(state); renderReview(state); renderLiveComposer(state)
   show('plugin-receipt', Boolean(state.receipt && !state.plan))
   if (state.receipt) {
     const receipt = state.receipt

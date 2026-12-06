@@ -27,13 +27,13 @@
     "scripts/build-visualizer.mjs": "d3dac48fbf8591918f6746418fd4ae91039ef1f86b1bdc9eed2f10aa62d50895",
     "scripts/visualizer-inputs.mjs": "a250ab90f108e80e0ecba5614b261e4635a057e00e4fc036da9613da19c064c0",
     "src/example-story.mjs": "a384d642674d6becf1df0a7054038fdb43c5d5c37ed669f224e1f06a161d5f2f",
-    "src/pi-live-controller.ts": "a8cf10e50ef159d2a95bd8c82d670a3a52c6ccc068c9f891d67c9b6b8fdc0774",
-    "src/pi-live-view.ts": "1b0f3ca4c685ac46d06302261df1f40504e8f0f01f3aeb447d9440a44cf11ba8",
-    "src/pi-live.css": "30573a65bdff25e02e998c2d2af52b7b1e297a983013edb49329bfcd628f2116",
-    "src/plugin-client.mjs": "806f1c57e43faabed1872c5af96b538e89567a90c6a5435d7b182f5432b7065a",
-    "src/plugin-state.mjs": "6fb2583260790ddecb0e0ecda9526ce7d7b3565f7328a2c316cc1c228802f563",
-    "src/plugin.css": "3a5c0dabaf768f30680fc0bc78ad4c8e90fdee9784fa9b881515b7a0cb0500ca",
-    "src/plugin.html": "064a25fe418f37fb88d04a2a962febb13463f9b6fb39df59f56118de1e23102f",
+    "src/pi-live-controller.ts": "89d7bb298efca0ce9c1566637f858cefca5c43c860a473feb044a32a9f2b1937",
+    "src/pi-live-view.ts": "5fe2ee7dcd2d82dc9e5dd8db5c3f37685f77e7d1a963358e97d872c07a913e29",
+    "src/pi-live.css": "014d52509bb3df34a44ecb5b087f362a6780daa6d2f827cf0faeb83bf4eefce0",
+    "src/plugin-client.mjs": "56ff952f4b8afa4a26a4278c583d84a1562fc127604644208f3c283a06457023",
+    "src/plugin-state.mjs": "0bc7bff130ed2afded9d06803debfde3efef10143ac09d0a76c5aa270e5e69bd",
+    "src/plugin.css": "4cd4771534b755618e8eed859a379db7e26cdd248a3bd718ad75acbe5110f0d3",
+    "src/plugin.html": "e62a7b8dc85c3ee75b525debf2939dda40a0337114a85370924bd762ac3e51dc",
     "src/pods.mjs": "1230d17db7d569aa2aaf9d4f700444b63f899f56a5dd354e2f17bb7a9ba3c96e",
     "src/refresh-loop.mjs": "061edd817b0b7e6377c07daf342b8cd5fdbaac0890e131977c6e429d06e12fb6",
     "src/report-preview.mjs": "e477a0598d0e2f7c3b8063edf5b831ab5501f7d0bd8f75978aa44e74700d5604",
@@ -1145,8 +1145,8 @@
     },
     {
       "path": "plugin.html",
-      "bytes": 19038,
-      "sha256": "691d022818603fbb7fef4e7181c58e7275bff5223c826e5d29ad360914ff0d41"
+      "bytes": 19220,
+      "sha256": "5ec222fb04c11419c715adaea0bce28aaf56c68b219e255f1edbe441f37f7c2f"
     },
     {
       "path": "quadrantDiagram-XTYBLID2-W6A45C45.mjs",
@@ -1260,8 +1260,8 @@
     },
     {
       "path": "workspace.mjs",
-      "bytes": 69062,
-      "sha256": "c216d20c7875548224d41848a9ab41d13cc2eb586fef5d8eaddb26dd1680169b"
+      "bytes": 73810,
+      "sha256": "9dfef5596b87f3147926bd62b0c74be1b82da635ac478072d0475ba7720a20bb"
     },
     {
       "path": "xychartDiagram-GGNKY7IX-YHOHZ4UE.mjs",

@@ -21,7 +21,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   const state = { view: 'preparation', host: typeof request === 'function', env: null, draft: null, workspaceId: '',
     seats: null, inventory: null, relations: null, inventorySource: 'tui', daemonTarget: null, tuiPort: '', checkedTuiPort: '', tuiPortEditable: false, daemonCheckError: '', diagramSource: 'inventory', podKey: '', podError: '', examples: [], input: { ...EMPTY_INPUT }, plan: null, startupRisk: false, receipt: null,
     reportSeatKey: '', reportSeatPinned: false, requestSourceText: DEFAULT_REQUEST_SOURCES.join(', '), userReports: null, userReportError: '',
-    observation: emptyObservation(), autoRefresh: null, task: null, busy: false, busyKind: null, error: '', notice: '', warning: '', step: 0 }
+    observation: emptyObservation(), autoRefresh: null, task: null, liveMessageDraft: null, liveMessageTask: null, liveMessageError: null, busy: false, busyKind: null, error: '', notice: '', warning: '', step: 0 }
   const reportCache = new Map(), sessionAbort = new AbortController(); let reportReads = 0, refreshLoop = null, disposed = false
   const call = (name, input, opts) => {
     if (disposed) return Promise.reject(new Error('Session disposed'))
@@ -55,6 +55,27 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   const podSeats = () => state.inventory?.seats.filter(seat => seatInPod(seat, selectedPod())) || []
   const podConnected = () => Boolean(selectedPod() && state.inventory?.connection.matchesConfigured && state.diagramSource === 'inventory' && !state.observation.seatsError && !state.observation.missing)
   const findSeat = key => podSeats().find(seat => seat.key === key)
+  const canSelectMessageSeat = key => Boolean(!disposed && state.host && state.view === 'dashboard' && !state.busy && !state.plan && !dirty() && podConnected() && canQueueTask(findSeat(key)))
+  const sameLiveScope = (a, b) => Boolean(a && b && a.source === b.source && a.instanceKey === b.instanceKey && a.podKey === b.podKey && a.seatKey === b.seatKey && a.session === b.session && a.runtime === b.runtime)
+  const liveMessageText = scope => sameLiveScope(scope, state.liveMessageDraft?.scope) ? state.liveMessageDraft.text : ''
+  const liveMessageStatus = scope => sameLiveScope(scope, state.liveMessageTask?.scope) ? state.liveMessageTask : null
+  function canSendLiveMessage(scope) {
+    const previous = liveMessageStatus(scope)
+    return !disposed && state.host && !state.busy && !state.plan && !state.autoRefresh?.inFlight && !dirty() && state.env?.snapshot.installed &&
+      Boolean(liveMessageRecipient(scope)) && !instructionTextError(liveMessageText(scope)) && previous?.task.registration !== 'unverified'
+  }
+  function validateTaskStatus(next, previous) {
+    if (next?.id !== previous.id || next.destination !== previous.destination || !['verified', 'unverified'].includes(next.registration)) throw new Error('The request readback changed identity.')
+    const reply = next.resolution
+    if (reply && (next.registration !== 'verified' || typeof reply.body !== 'string' || new TextEncoder().encode(reply.body).length > 16384 || reply.bytes !== new TextEncoder().encode(reply.body).length || !Number.isSafeInteger(reply.totalBytes) || reply.totalBytes < reply.bytes || typeof reply.truncated !== 'boolean')) throw new Error('The stored reply exceeded its bounded projection.')
+    return next
+  }
+  function liveMessageRecipient(scope) {
+    if (!scope || scope.runtime === 'fx' || state.view !== 'dashboard' || !podConnected() || state.observation.identityChanged || !selectedReachable()) return null
+    const connection = state.inventory.connection, seat = findSeat(scope.seatKey)
+    return scope.source === connection.source && scope.instanceKey === connection.key && scope.podKey === state.podKey &&
+      seat?.runtime === 'pi' && seat.session === scope.session && canQueueTask(seat) ? seat : null
+  }
   function storeInventory(next) {
     if (inventoryKey(next) === inventoryKey(state.inventory)) state.inventory.observedAt = next.observedAt
     else state.inventory = next
@@ -217,6 +238,64 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
   }
   const session = {
     state, dirty, canPrepare, daemonStartReason, selectedReachable, tuiPortNeedsCheck, tuiPortDraftChanged, selectedPod, podSeats, podConnected, reportingSeats,
+    liveMessageText, liveMessageRecipient, liveMessageStatus, canSendLiveMessage, canSelectMessageSeat,
+    selectMessageSeat(key) {
+      if (key ? !canSelectMessageSeat(key) : disposed || state.busy || state.plan) return false
+      if (state.input.instructionSeat !== key) {
+        state.input.instructionSeat = key; state.input.instruction = ''
+        invalidate(); emit()
+      }
+      return true
+    },
+    liveMessageError: scope => sameLiveScope(scope, state.liveMessageError?.scope) ? state.liveMessageError.detail : '',
+    editLiveMessage(scope, text) {
+      if (disposed || state.busy || state.plan || dirty() || !liveMessageRecipient(scope)) return
+      state.liveMessageError = null
+      if (text) state.liveMessageDraft = { scope: { ...scope }, text }; else if (sameLiveScope(scope, state.liveMessageDraft?.scope)) state.liveMessageDraft = null
+    },
+    async sendLiveMessage(scope) {
+      if (!canSendLiveMessage(scope)) return
+      const message = liveMessageText(scope)
+      const id = `qitem-orca-${Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')}`
+      const previous = state.liveMessageTask
+      const pending = { scope: { ...scope }, phase: 'sending', message, draft: state.liveMessageDraft,
+        task: { id, destination: scope.session, registration: 'unverified', state: 'unknown' } }
+      state.liveMessageError = null; state.liveMessageTask = pending
+      await work(async () => {
+        try {
+          const result = await call('live-message.send', { ...scope, requestId: id, message }, { timeoutMs: 120000 })
+          if (disposed) return
+          if (result?.outcome === 'rejected') {
+            state.liveMessageTask = previous
+            state.liveMessageError = { scope, detail: String(result.detail || 'Couldn’t send.').slice(0, 160) }
+          } else if (result?.outcome === 'attempted') {
+            pending.task = validateTaskStatus(result.task, pending.task)
+            if (pending.task.registration === 'verified') {
+              if (state.liveMessageDraft === pending.draft) state.liveMessageDraft = null
+              pending.draft = null
+            }
+          }
+        } catch { /* An interrupted send may have registered; retain the ID, never resend here. */ }
+        finally { pending.phase = 'idle' }
+      }, 'live-send')
+    },
+    async checkLiveMessage(scope) {
+      const previous = liveMessageStatus(scope)
+      if (!previous || dirty() || state.plan || !podConnected() || state.view !== 'dashboard' || state.inventory.connection.key !== scope.instanceKey) return
+      await work(async () => {
+        previous.phase = 'checking'; state.liveMessageError = null; emit()
+        try {
+          const next = await call('task.check', { id: previous.task.id }, { timeoutMs: 120000 })
+          if (disposed || state.liveMessageTask !== previous) return
+          previous.task = validateTaskStatus(next, previous.task)
+          if (previous.task.registration === 'verified') {
+            if (state.liveMessageDraft === previous.draft) state.liveMessageDraft = null
+            previous.draft = null
+          }
+        } catch { if (!disposed) state.liveMessageError = { scope, detail: 'Couldn’t refresh status.' } }
+        finally { previous.phase = 'idle' }
+      }, 'live-send')
+    },
     editTuiPort(value) {
       if (state.busy || state.inventorySource !== 'tui' || !state.tuiPortEditable) return
       state.tuiPort = String(value).slice(0, 5); state.daemonCheckError = ''; invalidate(); emit()
@@ -255,7 +334,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
         relationsStale: !o.relationsAt || Boolean(o.relationsError) || state.relations?.status !== 'complete' || now() - o.relationsAt >= REFRESH_MS }
     },
     tickObservationClock() { emit() },
-    dispose() { disposed = true; sessionAbort.abort(); refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; state.receipt = null; invalidate() },
+    dispose() { disposed = true; sessionAbort.abort(); refreshLoop.dispose(); reportCache.clear(); state.userReports = null; state.reportSeatKey = ''; state.task = null; state.liveMessageDraft = state.liveMessageTask = state.liveMessageError = null; state.receipt = null; invalidate() },
     setDiagramSource(source) {
       if (!['inventory', 'yaml'].includes(source) || state.diagramSource === source) return
       state.diagramSource = source; invalidate(); emit()
@@ -327,7 +406,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
       })
     },
     switchView(view) {
-      if (!['preparation', 'dashboard', 'messages'].includes(view) || (state.busy && state.busyKind !== 'read')) return false
+      if (!['preparation', 'dashboard'].includes(view) || (state.busy && state.busyKind !== 'read')) return false
       if (state.view !== view) { state.view = view; invalidate(); emit() }
       return true
     },
@@ -449,10 +528,7 @@ export function createPluginSession(request, changed = () => {}, options = {}) {
           const previous = state.task, next = await call('task.check', { id: previous.id }, { timeoutMs: 120000 })
           // A closed panel must neither retain replies nor accept a late readback.
           if (disposed || state.task !== previous) return
-          if (next?.id !== previous.id || next.destination !== previous.destination || !['verified', 'unverified'].includes(next.registration)) throw new Error('The request readback changed identity.')
-          const reply = next.resolution
-          if (reply && (next.registration !== 'verified' || typeof reply.body !== 'string' || new TextEncoder().encode(reply.body).length > 16384 || reply.bytes !== new TextEncoder().encode(reply.body).length || !Number.isSafeInteger(reply.totalBytes) || reply.totalBytes < reply.bytes || typeof reply.truncated !== 'boolean')) throw new Error('The stored reply exceeded its bounded projection.')
-          state.task = next
+          state.task = validateTaskStatus(next, previous)
         }
       }, 'read')
     }

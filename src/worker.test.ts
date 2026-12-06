@@ -244,7 +244,7 @@ test('task preparation does not register work and stopped recipients are refused
 })
 
 test('message preparation uses a Native queue request for a busy seat and rechecks recipient before creation', async () => {
-  const row = { rigId: 'rig-1', rigName: 'demo', logicalId: 'dev.worker', canonicalSessionName: 'dev-worker@demo', runtime: 'pi', sessionStatus: 'running', agentActivity: { state: 'working' } }
+  const row = { rigId: 'rig-1', rigName: 'demo', logicalId: 'dev.worker', podId: 'pod-1', podNamespace: 'dev', canonicalSessionName: 'dev-worker@demo', runtime: 'pi', sessionStatus: 'running', agentActivity: { state: 'working' } }
   const fixture = await daemonFixture([row]), host = mockHost({ results: { 'workspace.list': { workspaces: [workspace], truncated: false } }, storage: { 'config.v1': fixture.config } }), worker = await mountWorker(workerModule, { host })
   try {
     await fixture.online()
@@ -258,6 +258,42 @@ test('message preparation uses a Native queue request for a busy seat and rechec
     assert.equal(host.callsOf('terminal.create').length, 0)
     await assert.rejects(worker.request('task.check', { id: plan.queueTask!.id }), /No saved request/)
   } finally { await worker.deactivate(); await rm(fixture.root, { recursive: true, force: true }) }
+})
+
+test('one Live Agent send queues exactly once for the configured Pi seat without a terminal', async () => {
+  const row = { rigId: 'rig-1', rigName: 'demo', logicalId: 'dev.worker', podId: 'pod-1', podNamespace: 'dev', canonicalSessionName: 'dev-worker@demo', runtime: 'pi', sessionStatus: 'running' }
+  const f = await daemonFixture([row]), host = mockHost({ storage: { 'config.v1': f.config } }), worker = await mountWorker(workerModule, { host })
+  try {
+    await f.online()
+    const queue = path.join(f.root, 'fixture-queue.cjs'), created = path.join(f.root, 'queue-created'), rig = path.join(f.root, 'rig')
+    await writeFile(queue, `
+      const fs = require('node:fs'), args = process.argv.slice(2), file = ${JSON.stringify(created)};
+      const arg = name => args[args.indexOf(name) + 1];
+      if (process.env.OPENRIG_URL !== 'http://127.0.0.1:43811' || process.env.OPENRIG_HOST_SELECTED !== 'local' || process.env.OPENRIG_SESSION_NAME) process.exit(2);
+      if (args[1] === 'create') fs.appendFileSync(file, JSON.stringify({ qitemId: arg('--id'), destinationSession: arg('--destination'), sourceSession: arg('--source'), body: fs.readFileSync(arg('--body-file'), 'utf8'), state: 'pending' }) + '\\n');
+      else if (args[1] === 'show') process.stdout.write(fs.readFileSync(file, 'utf8').trim());
+      else process.exit(3);
+    `)
+    const original = await readFile(rig, 'utf8')
+    await writeFile(rig, original.replace(/exit 1\n$/, `if [ "$1" = queue ]; then exec ${quote(process.execPath)} ${quote(queue)} "$@"; fi\nexit 1\n`))
+    const inventory = await worker.request('pods.list', { source: 'configured' })
+    const input = { source: 'configured' as const, instanceKey: inventory.connection.key, podKey: inventory.pods[0].key, seatKey: inventory.seats[0].key,
+      session: row.canonicalSessionName, requestId: `qitem-orca-${'e'.repeat(32)}`, message: 'Inspect the fixture; do not run anything' }
+    const wrong = await worker.request('live-message.send', { ...input, session: 'someone-else@demo' })
+    assert.equal(wrong.outcome, 'rejected')
+    const [first, repeated] = await Promise.all([worker.request('live-message.send', input), worker.request('live-message.send', input)])
+    assert.ok([first, repeated].some(r => r.outcome === 'attempted' && r.task.state === 'pending'))
+    assert.equal((await worker.request('task.check', { id: input.requestId })).registration, 'verified')
+    await worker.request('live-message.send', input)
+    const lines = (await readFile(created, 'utf8')).trimEnd().split('\n')
+    assert.equal(lines.length, 1)
+    const stored = JSON.parse(lines[0])
+    assert.equal(stored.destinationSession, input.session)
+    assert.ok(stored.body.startsWith(input.message))
+    await assert.rejects(readFile(path.join(f.root, 'actions', input.requestId, 'body.txt')), /ENOENT/)
+    assert.equal(host.callsOf('terminal.create').length, 0)
+    assert.equal(host.callsOf('terminal.sendText').length, 0)
+  } finally { await worker.deactivate(); await rm(f.root, { recursive: true, force: true }) }
 })
 
 test('native pod observation and explicit connection affect only plugin-owned routing', async () => {

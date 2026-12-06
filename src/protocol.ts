@@ -31,6 +31,7 @@ export interface ExampleRecord {
 export interface Instruction { key: string; session: string; runtime: string; text: string; completion?: string }
 export interface QueueTask { id: string; destination: string; key: string; runtime: string; summary: string; body: string; bodyFile: string }
 export interface TaskStatus { id: string; destination: string; registration: 'unverified' | 'verified'; state: string; detail: string; resolution?: { body: string; bytes: number; totalBytes: number; truncated: boolean } }
+export type LiveMessageResult = { outcome: 'rejected'; detail: string } | { outcome: 'attempted'; task: TaskStatus }
 export interface NoOpReceipt { noOp: true; detail: string }
 export type DaemonTarget = Awaited<ReturnType<typeof import('./daemon-start.mjs').inspectDaemonTarget>>
 export type DaemonStartScope = Awaited<ReturnType<typeof import('./daemon-start.mjs').resolveDaemonStart>>['scope']
@@ -58,6 +59,7 @@ declare module 'orca' {
     'pi-live.start': { input: PiLiveScope & { id: string }; output: PiLiveBatch }
     'pi-live.read': { input: { id: string; preview?: boolean }; output: PiLiveBatch }
     'pi-live.stop': { input: { id: string }; output: { stopped: boolean } }
+    'live-message.send': { input: PiLiveScope & { requestId: string; message: string }; output: LiveMessageResult }
     'task.check': { input: { id: string }; output: TaskStatus }
     'terminal.reveal': { input: { terminalId: string }; output: TerminalReceipt }
     'pods.list': { input: { source: 'tui' | 'configured' } | undefined; output: PodInventory }

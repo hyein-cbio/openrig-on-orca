@@ -18,6 +18,26 @@
    See vendor/orca-native-chat/SOURCE.md and the packaged third-party notices. */
 #pi-live-log .pi-esp-user-bubble { max-inline-size: 80%; padding: 10px 14px }
 
+#live-message-controls { border-top: 1px solid var(--line); padding-block-start: 12px; min-inline-size: 0 }
+#live-message-composer:not([hidden]) { display: grid; gap: 8px; min-inline-size: 0 }
+.live-message-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-inline-size: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--orca-radius, 10px);
+  background: var(--canvas);
+}
+.live-message-field input { flex: 1 1 10rem; min-inline-size: 0 }
+.live-message-field button { margin-inline-start: auto }
+#live-message-composer p { margin: 0 }
+#live-message-result { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--orca-radius, 10px) }
+#live-message-result .toolbar { align-items: center; justify-content: space-between }
+#live-request-reply-body { padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere }
+
 #fx-live-preview-toggle { align-self: start }
 #fx-live-preview-text {
   max-block-size: min(30vh, 240px);

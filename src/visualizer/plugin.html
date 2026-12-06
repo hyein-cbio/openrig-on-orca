@@ -17,7 +17,6 @@
     <nav class="plugin-tabs" role="tablist" aria-label="OpenRig views">
       <button id="view-preparation" type="button" role="tab" aria-selected="true" aria-controls="preparation-view" tabindex="0">Preparation</button>
       <button id="view-dashboard" type="button" role="tab" aria-selected="false" aria-controls="dashboard-view" tabindex="-1">Dashboard</button>
-      <button id="view-messages" type="button" role="tab" aria-selected="false" aria-controls="messages-view" tabindex="-1">Messages</button>
     </nav>
     <div id="preparation-context-bar" class="context-row">
       <span id="environment-stage" role="status">Environment not checked</span>
@@ -25,10 +24,6 @@
     </div>
     <div id="dashboard-context-bar" class="context-row" hidden>
       <label for="dashboard-pod">OpenRig pod</label><select id="dashboard-pod"><option value="">Refresh pods, then choose one</option></select>
-    </div>
-    <div id="messages-context-bar" class="context-row" hidden>
-      <div id="recipient-picker" class="context-row" hidden><label for="instruction-recipient">Recipient</label><select id="instruction-recipient"></select></div>
-      <button id="messages-dashboard" type="button">Choose pod in Dashboard</button>
     </div>
   </div>
   <div id="plugin-preview" class="plugin-message">Read-only preview. Open in Orca to make changes.</div>
@@ -40,7 +35,7 @@
 
 
   <section id="plugin-review" class="operation-card review-card" aria-label="Review operation" hidden>
-    <h2 id="review-title">Review operation</h2>
+    <h2 id="review-title" tabindex="-1">Review operation</h2>
     <p id="review-intro"></p><p id="review-workspace"></p>
     <pre id="review-target"></pre><pre id="review-content"></pre><p id="review-essential" class="safety-note" hidden></p>
     <details id="review-effects"><summary>Effects and technical details</summary><p id="review-instance-detail"></p><a id="review-source" target="_blank" rel="noopener noreferrer">Official source / installation guide</a><ul id="review-writes"></ul><ul id="review-warnings" class="review-warnings"></ul></details>
@@ -114,33 +109,50 @@
     <section id="declaration-mode-note" class="plugin-message warning" hidden><p>YAML preview · Live Agent and operations are locked.</p><button id="restore-pod-diagram" type="button">Return to pod</button></section>
     <section id="pi-live" class="operation-card" aria-labelledby="pi-live-heading" hidden>
       <header class="toolbar">
-        <div><span id="pi-live-runtime" class="eyebrow">NATIVE PI / READ ONLY</span><h2 id="pi-live-heading" tabindex="-1">Live Agent</h2><p id="pi-live-target"></p></div>
+        <div><span id="pi-live-runtime" class="eyebrow">PI</span><h2 id="pi-live-heading" tabindex="-1">Live Agent</h2><p id="pi-live-target"></p></div>
         <button id="pi-live-close" type="button">Close Live Agent</button>
       </header>
-      <div class="toolbar"><p id="pi-live-status" role="status"></p><button id="pi-live-resume" type="button" hidden>Verify and resume</button></div>
+      <div id="pi-live-status-row" class="toolbar"><p id="pi-live-status" role="status"></p><button id="pi-live-resume" type="button" hidden>Verify and resume</button></div>
       <small id="pi-live-note" hidden></small>
       <p id="pi-live-empty" class="plugin-message">No records yet.</p>
       <div id="pi-live-log" hidden></div>
-      <small id="pi-live-completed">Completed records only.</small>
       <button id="fx-live-preview-toggle" type="button" aria-expanded="false" aria-controls="fx-live-preview" hidden>Terminal preview</button>
       <section id="fx-live-preview" aria-labelledby="fx-live-preview-toggle" hidden>
-        <small>Screen output may contain sensitive information.</small>
         <p id="fx-live-preview-status"></p>
         <pre id="fx-live-preview-text" aria-label="Read-only terminal output" tabindex="0" hidden></pre>
       </section>
+      <div id="live-message-controls" class="section-stack" hidden>
+        <section id="live-message-composer" aria-labelledby="live-message-label">
+          <label id="live-message-label" class="sr-only" for="live-message-text">Message this seat</label>
+          <div class="live-message-field">
+            <input id="live-message-text" type="text" maxlength="2000" placeholder="Write a follow-up request…" aria-describedby="live-message-status">
+            <button id="live-message-send" type="button" class="primary" aria-describedby="live-message-status">Send</button>
+          </div>
+          <p id="live-message-status" role="status"></p>
+        </section>
+        <section id="live-message-result" aria-label="Latest request" hidden>
+          <div class="toolbar"><strong id="live-request-state" role="status"></strong><button id="live-request-check" type="button">Refresh status</button></div>
+          <p id="live-request-message"></p>
+          <div id="live-request-reply" hidden><p id="live-request-reply-label">Reply</p><pre id="live-request-reply-body"></pre></div>
+        </section>
+      </div>
     </section>
     <section class="operation-card pod-picker"><p id="pod-connection"></p><button id="change-instance" type="button">Change instance…</button><section id="pod-start-controls" class="seat-start-panel" aria-label="Start seats in selected pod" hidden><h3 id="seat-start-heading">Start seats</h3><p id="seat-start-status" role="status"></p><div id="seat-start-destination"></div><div id="seat-start-list" class="section-stack"></div></section><div class="toolbar"><button id="refresh-pods" type="button">Refresh pods</button><button id="open-observed-tui" type="button">Open TUI for this instance…</button></div><p id="pod-observation"></p><label class="check-label"><input id="auto-refresh" type="checkbox"> Auto refresh · every 1 minute</label><p id="auto-refresh-status" role="status"></p><p id="observation-times"></p><p id="observation-stale" class="safety-note" hidden></p><div id="pod-error" class="plugin-message warning" role="status" hidden></div><div id="pod-connect-review" class="section-stack" hidden><p class="safety-note">Operations are locked: this pod uses a different instance.</p><button id="connect-pod-instance" type="button">Use this instance for operations</button></div></section>
     <details id="dashboard-terminal-destination" class="operation-card terminal-destination"><summary>Output workspace</summary><div id="dashboard-destination"></div></details>
     <section id="user-report-panel" class="operation-card" aria-label="Reports for you"><h2>Reports for you</h2><p id="user-report-context"></p><label for="reporting-seat">Reporting seat</label><select id="reporting-seat"><option value="">Choose a reporting seat</option></select><button id="load-user-reports" type="button">Load stored reports</button><details><summary>Request sources</summary><label for="user-report-sources">Source addresses, comma separated</label><input id="user-report-sources" maxlength="1000"><small>Defaults: user@external and orca-gui@external. Source labels are not verified identities.</small><ul id="user-report-notes"></ul></details><p id="user-report-status" role="status"></p><div id="user-report-error" class="plugin-message warning" hidden></div><div id="user-report-list" class="section-stack"></div></section>
     <div id="dashboard-actions" class="section-stack">
-      <section class="operation-card"><h2 id="selected-pod-heading">Seats</h2><div id="live-seats" class="section-stack"></div></section>
+      <section class="operation-card">
+        <h2 id="selected-pod-heading">Seats</h2>
+        <section id="seat-message" class="operation-card" aria-labelledby="seat-message-target" hidden>
+          <div class="toolbar"><h3 id="seat-message-target"></h3><button id="seat-message-close" type="button">Close</button></div>
+          <label class="sr-only" for="instruction-text">Message</label><input id="instruction-text" maxlength="2000" placeholder="Write a message…" aria-describedby="message-send-status">
+          <div id="seat-message-destination"></div>
+          <p id="message-send-status" role="status"></p>
+          <button type="button" class="primary" data-operation="send-message" aria-describedby="message-send-status">Review message</button>
+        </section>
+        <div id="live-seats" class="section-stack"></div>
+      </section>
       <details class="operation-card"><summary>Register a task</summary><div class="section-stack"><label for="task-recipient">Task recipient</label><select id="task-recipient"></select><label for="task-summary">Task title</label><input id="task-summary" maxlength="200"><label for="task-body">Task body</label><textarea id="task-body" maxlength="4000" rows="4"></textarea><p class="safety-note">Tasks may invoke models and edit files. Omit secrets.</p><button type="button" data-operation="create-task">Review durable task</button></div></details>
-    </div>
-  </section>
-  <section id="messages-view" role="tabpanel" aria-labelledby="view-messages" hidden>
-    <section id="message-target" class="operation-card" aria-label="Message target" hidden><p id="messages-context"></p><div class="toolbar"><button id="messages-refresh" type="button">Refresh recipients</button></div><div id="messages-routing" class="section-stack" hidden><p class="safety-note">Operations are locked: this pod uses a different instance.</p><button id="messages-connect" type="button">Use this instance for operations</button></div></section>
-    <div id="messages-actions" class="section-stack" hidden>
-      <section class="operation-card"><h2>Compose message</h2><label for="instruction-text">Message</label><input id="instruction-text" maxlength="2000" placeholder="Single line, up to 2000 characters"><div id="messages-destination"></div><p id="message-send-status" role="status" aria-live="polite"></p><button type="button" class="primary" data-operation="send-message" aria-describedby="message-send-status">Review message</button></section>
     </div>
   </section>
 </main>

@@ -6,6 +6,5 @@ html:has(.panel-bar){scroll-padding-top:calc(var(--panel-bar-height, 6rem) + 8px
 .panel-bar>.context-row{padding:6px 10px;border-top:1px solid var(--line)}
 .panel-bar label{flex:none}.plugin-shell .panel-bar select{flex:1;min-width:0;padding:6px 8px}
 #environment-stage{flex:1;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
-#recipient-picker{width:100%}
 @media(max-width:850px){.plugin-shell{padding:18px 14px}.operation-card{padding:17px}.topology-scope .studio{padding:0}.topology-scope .inspector{display:grid}}
 @media(max-width:430px){.plugin-shell{padding:16px 10px;gap:13px}.plugin-tabs button{font-size:10px;padding:9px 4px;overflow-wrap:anywhere}.operation-card{padding:15px}.topology-scope .studio{padding:0}}

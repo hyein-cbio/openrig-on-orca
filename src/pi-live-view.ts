@@ -19,8 +19,9 @@ function transcriptEvent(event: PiLiveEvent): TranscriptEvent {
 export function createPiLiveView(root: HTMLElement) {
   const at = <T extends HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!
   const log = at('pi-live-log'), title = at('pi-live-heading'), target = at('pi-live-target'), status = at('pi-live-status')
+  const statusRow = at('pi-live-status-row')
   const restart = at<HTMLButtonElement>('pi-live-resume'), close = at<HTMLButtonElement>('pi-live-close'), note = at('pi-live-note'), empty = at('pi-live-empty')
-  const runtimeBadge = at('pi-live-runtime'), completed = at('pi-live-completed')
+  const runtimeBadge = at('pi-live-runtime')
   const previewButton = at<HTMLButtonElement>('fx-live-preview-toggle'), terminalRegion = at('fx-live-preview')
   const terminalStatus = at('fx-live-preview-status'), terminalText = at('fx-live-preview-text')
   const transcript = mountTranscript(log), feed = log.querySelector('.pi-esp-feed'), scroll = log.querySelector('.pi-esp-scroll')
@@ -32,13 +33,13 @@ export function createPiLiveView(root: HTMLElement) {
     terminalStatus.textContent = open ? 'Waiting for the next verified read…' : ''
   }
   function reset(label: string | null, runtime?: PiLiveScope['runtime']) {
-    resetHeldFocus = label !== null && root.contains(root.ownerDocument.activeElement)
+    const active = root.ownerDocument.activeElement
+    resetHeldFocus = label !== null && root.contains(active) && !active?.closest('#live-message-controls')
     root.hidden = label === null; target.textContent = label ?? ''
     const fx = runtime === 'fx'
     const codex = runtime === 'codex'
-    runtimeBadge.textContent = fx ? 'NATIVE FX / READ ONLY' : codex ? 'NATIVE CODEX / READ ONLY' : 'NATIVE PI / READ ONLY'
+    runtimeBadge.textContent = fx ? 'FX' : codex ? 'CODEX' : 'PI'
     scroll?.setAttribute('aria-label', fx ? 'Completed fx turns' : codex ? 'Codex transcript' : 'Pi transcript')
-    completed.textContent = fx ? 'Completed turns only, not live typing.' : 'Completed records only.'
     previewButton.hidden = !fx; setPreview(false)
     transcript.clear(); skipped = 0; omitted = false
     log.hidden = note.hidden = true; empty.hidden = false; note.textContent = ''
@@ -57,6 +58,7 @@ export function createPiLiveView(root: HTMLElement) {
     dispose: () => transcript.dispose(),
     status(message: string, canRestart = false) {
       if (status.textContent !== message) status.textContent = message
+      statusRow.hidden = !message && !canRestart
       restart.hidden = !canRestart; empty.hidden = !log.hidden || canRestart
       previewButton.disabled = canRestart
       if (resetHeldFocus) (canRestart ? restart : close).focus({ preventScroll: true })

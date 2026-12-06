@@ -97,32 +97,43 @@ test('the TUI port remains editable after a failed check and its old review is u
   assert.equal(f.session.canPrepare('console', { consoleSource: 'tui', instanceKey: 'a'.repeat(64) }), false, 'The retained inventory reports a different port')
   assert.equal(f.session.canPrepare('start-daemon'), true, 'A stale inventory must not override a current checked start target')
 })
-test('one session has preparation/dashboard/messages navigation with no execution or extra requests', async () => {
+test('the panel only navigates between Preparation and Dashboard, without execution or extra requests', async () => {
   const f = fixture(); await ready(f)
   assert.equal(f.state.view, 'preparation'); assert.equal(f.state.daemonCheckError, '')
   f.session.editInput('instruction', 'Keep this draft')
   const count = f.calls.length
   assert.equal(f.session.switchView('dashboard'), true)
-  assert.equal(f.session.switchView('messages'), true)
+  assert.equal(f.session.switchView('messages'), false)
   assert.equal(f.session.switchView('topology'), false)
   f.session.switchView('preparation')
   assert.equal(f.state.input.instruction, 'Keep this draft')
   assert.equal(f.calls.length, count)
   assert.deepEqual(f.calls.map(c => c.name), ['environment.scan', 'examples.list', 'instance.inspect', 'pods.list'])
 })
-test('message-tab navigation preserves target/draft, invalidates review and never sends or reconnects', async () => {
-  const f = fixture({ 'setup.prepare': input => plan({ action: input.action, instruction: { key: input.seatKey, session: seat.session, text: input.message } }) }); await ready(f)
+test('Dashboard messages follow the explicit seat selection and never move a draft to another recipient', async () => {
+  const other = { ...seat, key: 'reviewer', logicalId: 'reviewer', runtime: 'codex', session: 'reviewer@demo' }
+  const f = fixture({ 'seats.list': () => ({ seats: [seat, other] }), 'setup.prepare': input => plan({ action: input.action, instruction: { key: input.seatKey, session: seat.session, text: input.message } }) }); await ready(f)
   const pod = f.state.podKey, instance = f.state.inventory.connection.key
-  f.session.switchView('messages'); f.session.editInput('instructionSeat', seat.key); f.session.editInput('instruction', 'Draft stays here')
-  await f.session.prepare('send-instruction'); assert.equal(f.state.plan.instruction.text, 'Draft stays here')
-  const input = f.calls.filter(c => c.name === 'setup.prepare').at(-1).input; assert.equal(input.podKey, pod); assert.equal(input.instanceKey, instance)
-  const count = f.calls.length; f.session.switchView('dashboard'); assert.equal(f.state.plan, null); f.session.switchView('preparation'); f.session.switchView('messages')
-  assert.equal(f.state.podKey, pod); assert.equal(f.state.input.instruction, 'Draft stays here'); assert.equal(f.state.input.instructionSeat, seat.key); assert.equal(f.calls.length, count); assert.equal(f.calls.some(c => c.name === 'setup.execute' || c.name === 'pods.connect'), false)
+  assert.equal(f.session.selectMessageSeat(seat.key), false)
+  f.session.switchView('dashboard'); const countBefore = f.calls.length
+  assert.equal(f.session.selectMessageSeat('unknown'), false)
+  assert.equal(f.session.selectMessageSeat(seat.key), true)
+  f.session.editInput('instruction', 'Draft stays here')
+  assert.equal(f.calls.length, countBefore)
+  await f.session.prepare('send-message'); assert.equal(f.state.plan.instruction.text, 'Draft stays here')
+  const input = f.calls.filter(c => c.name === 'setup.prepare').at(-1).input
+  assert.equal(input.podKey, pod); assert.equal(input.instanceKey, instance); assert.equal(input.seatKey, seat.key)
+  assert.equal(f.session.selectMessageSeat(other.key), false)
+  const count = f.calls.length; f.session.switchView('preparation'); assert.equal(f.state.plan, null); f.session.switchView('dashboard')
+  assert.equal(f.state.podKey, pod); assert.equal(f.state.input.instruction, 'Draft stays here'); assert.equal(f.state.input.instructionSeat, seat.key)
+  assert.equal(f.session.selectMessageSeat(other.key), true); assert.equal(f.state.input.instruction, '')
+  assert.equal(f.session.canPrepare('send-message'), false)
+  assert.equal(f.calls.length, count); assert.equal(f.calls.some(c => c.name === 'setup.execute' || c.name === 'pods.connect'), false)
 })
-test('Messages queues one request for a busy seat and reads its stored reply without another send', async () => {
+test('Dashboard messages queue one request for a busy seat and reads its stored reply without another send', async () => {
   const id = `qitem-orca-${'c'.repeat(32)}`, resolution = { body: '<b>Stored answer</b>', bytes: 20, totalBytes: 20, truncated: false }
   const f = fixture({ 'seats.list': () => ({ seats: [{ ...seat, activity: 'working' }] }), 'setup.prepare': input => plan({ action: input.action, instruction: { text: input.message }, queueTask: { id, destination: seat.session, summary: 'Message', body: input.message } }), 'setup.execute': () => { throw new Error('Ambiguous request outcome') }, 'task.check': () => ({ id, destination: seat.session, registration: 'verified', state: 'done', detail: 'Stored native result', resolution }) })
-  await ready(f); f.session.switchView('messages'); f.session.editInput('instructionSeat', seat.key); f.session.editInput('instruction', 'Keep request')
+  await ready(f); f.session.switchView('dashboard'); assert.equal(f.session.selectMessageSeat(seat.key), true); f.session.editInput('instruction', 'Keep request')
   assert.equal(f.session.canPrepare('send-message'), true); assert.equal(f.session.canPrepare('send-instruction'), false)
   await f.session.prepare('send-message'); assert.equal(f.calls.filter(c => c.name === 'setup.prepare').at(-1).input.seatKey, seat.key)
   await f.session.confirm(); assert.equal(f.state.plan, null); assert.equal(f.state.task.id, id); assert.equal(f.state.input.instruction, 'Keep request')
@@ -177,7 +188,7 @@ test('standalone preview cannot call a worker or enable mutations', async () => 
 })
 test('instruction review and confirmation use the same server plan and never send a command from the UI', async () => {
   const f = fixture({ 'setup.prepare': input => plan({ action: input.action, instruction: { key: seat.key, session: seat.session, runtime: seat.runtime, text: input.message } }), 'setup.execute': () => ({ terminalId: 'term-result', visibility: 'unverified', recoveryCommand: 'recover-existing' }) })
-  await ready(f); await f.session.refreshSeats(); f.session.switchView('messages')
+  await ready(f); await f.session.refreshSeats(); f.session.switchView('dashboard')
   f.session.editInput('instructionSeat', seat.key); f.session.editInput('instruction', 'Inspect the fixture')
   await f.session.prepare('send-instruction')
   assert.equal(f.calls.some(c => c.name === 'setup.execute'), false)
@@ -188,6 +199,44 @@ test('instruction review and confirmation use the same server plan and never sen
   assert.equal(f.state.receipt.terminalId, 'term-result'); assert.equal(f.state.input.instruction, '')
   await f.session.confirm(); assert.equal(f.calls.filter(c => c.name === 'setup.execute').length, 1)
 })
+test('Live Agent sends once to the exact scoped Pi seat without a workspace and retains an ambiguous ID', async () => {
+  const other = { ...seat, key: 'reviewer', logicalId: 'reviewer', session: 'reviewer@demo' }
+  let finish, result
+  const f = fixture({ 'seats.list': () => ({ seats: [seat, other] }),
+    'live-message.send': input => {
+      result = { id: input.requestId, destination: input.session, registration: 'verified', state: 'pending' }
+      return new Promise((resolve, reject) => { finish = reject })
+    },
+    'task.check': () => result })
+  await ready(f); f.session.switchView('dashboard'); f.session.selectWorkspace('')
+  f.session.editInput('instructionSeat', other.key); f.session.editInput('instruction', 'Separate Dashboard message draft')
+  const scope = { source: 'tui', instanceKey: f.state.inventory.connection.key, podKey: f.state.podKey, seatKey: seat.key, session: seat.session }
+  const otherScope = { ...scope, seatKey: other.key, session: other.session }
+  f.session.editLiveMessage(scope, 'Follow up')
+  assert.equal(f.session.liveMessageText(otherScope), '')
+  assert.equal(f.session.canSendLiveMessage({ ...scope, runtime: 'fx' }), false)
+  assert.equal(f.session.canSendLiveMessage({ ...scope, session: other.session }), false)
+  const sending = f.session.sendLiveMessage(scope); await f.session.sendLiveMessage(scope)
+  assert.equal(f.session.liveMessageStatus(scope).phase, 'sending')
+  finish(new Error('Lost response')); await sending
+  assert.equal(f.session.liveMessageStatus(scope).task.registration, 'unverified')
+  assert.equal(f.session.canSendLiveMessage(scope), false)
+  assert.equal(f.session.liveMessageStatus(otherScope), null)
+  await f.session.sendLiveMessage(scope)
+  const sent = f.calls.filter(c => c.name === 'live-message.send')
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].input, { ...scope, requestId: result.id, message: 'Follow up' })
+  assert.equal(f.calls.some(c => c.name === 'setup.prepare' || c.name === 'setup.execute'), false)
+  await f.session.checkLiveMessage(scope)
+  assert.equal(f.session.liveMessageStatus(scope).task.state, 'pending')
+  assert.equal(f.session.liveMessageText(scope), '')
+  f.session.editLiveMessage(scope, 'Follow up'); await f.session.checkLiveMessage(scope)
+  assert.equal(f.session.liveMessageText(scope), 'Follow up')
+  assert.equal(f.state.input.instructionSeat, other.key)
+  assert.equal(f.state.input.instruction, 'Separate Dashboard message draft')
+  f.session.dispose()
+})
+
 test('successful message and durable-task confirmations clear only their own input drafts', async () => {
   for (const action of ['send-message', 'create-task']) {
     const id = `qitem-orca-${'b'.repeat(32)}`, f = fixture({ 'setup.prepare': input => plan({ action: input.action, ...(action === 'send-message' ? { instruction: { text: input.message } } : {}), queueTask: { id, destination: seat.session } }), 'setup.execute': () => ({ terminalId: 'term-fixture', task: { id, destination: seat.session, registration: 'unverified', state: 'unknown' } }) })

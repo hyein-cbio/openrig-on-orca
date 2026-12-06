@@ -7,6 +7,8 @@ import { utf8Excerpt } from './report-preview.mjs'
 export const taskHash = body => createHash('sha256').update(body).digest('hex')
 export const validTaskId = id => typeof id === 'string' && /^qitem-orca-[a-f0-9]{32}$/.test(id)
 export const taskBodyPath = (root, id) => path.join(root, 'actions', id, 'body.txt')
+export const queueCreateArgs = task => ['queue', 'create', '--id', task.id, '--source', 'orca-gui@external', '--destination', task.destination,
+  `--summary=${task.summary}`, '--body-file', task.bodyFile, '--json']
 
 export async function stageTaskBody(root, task) {
   if (!validTaskId(task.id) || task.bodyFile !== taskBodyPath(root, task.id)) throw fail('invalid_task', 'Task input was not prepared by this instance')

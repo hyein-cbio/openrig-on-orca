@@ -29,13 +29,9 @@ try {
   const evaluate = async expression => JSON.parse((await orca(['eval', '--page', page, '--expression', expression])).result)
   const narrow = process.argv.includes('--narrow')
   await until(async () => assert.equal(await evaluate('JSON.stringify(Boolean(document.getElementById("view-dashboard")))'), true))
-  for (const view of ['messages', 'preparation', 'dashboard']) {
+  assert.deepEqual(await evaluate('JSON.stringify([...document.querySelectorAll("[role=tab]")].map(t=>t.textContent))'), ['Preparation', 'Dashboard'])
+  for (const view of ['preparation', 'dashboard']) {
     await evaluate(`JSON.stringify(document.getElementById("view-${view}").click() || true)`)
-    if (view === 'messages') {
-      assert.equal(await evaluate('JSON.stringify(document.getElementById("messages-actions").hidden)'), true)
-      await evaluate('JSON.stringify(document.getElementById("messages-dashboard").click() || true)')
-      assert.equal(await evaluate('JSON.stringify(document.activeElement.id)'), 'view-dashboard')
-    }
     if (view === 'preparation') {
       assert.equal(await evaluate('JSON.stringify(document.getElementById("team-spec").closest("details").open)'), false)
       await evaluate('JSON.stringify(document.getElementById("team-spec").closest("details").querySelector("summary").click() || true)')
@@ -45,14 +41,12 @@ try {
   await orca(['viewport', '--page', page, '--width', narrow ? '390' : '1200', '--height', narrow ? '844' : '1000'])
   if (process.argv.includes('--dark')) await evaluate('JSON.stringify((document.documentElement.classList.remove("light"),document.documentElement.classList.add("dark"),true))')
   // The tab strip and its active control share one sticky surface.
-  for (const [view, control] of [['preparation', 'scan-environment'], ['dashboard', 'dashboard-pod'], ['messages', 'messages-dashboard']]) {
+  for (const [view, control] of [['preparation', 'scan-environment'], ['dashboard', 'dashboard-pod']]) {
     await evaluate(`JSON.stringify(document.getElementById("view-${view}").click() || true)`)
     assert.equal(await evaluate(`JSON.stringify(document.getElementById("${control}").closest(".panel-bar") !== null && document.getElementById("${control}").getClientRects().length > 0 && document.querySelectorAll(".context-row[id$='-context-bar']:not([hidden])").length === 1)`), true)
-    if (view !== 'messages') {
-      await evaluate('JSON.stringify(scrollTo(0, 200) || true)')
-      await until(async () => assert.equal(await evaluate('JSON.stringify(scrollY > 0 && Math.abs(document.querySelector(".panel-bar").getBoundingClientRect().top) < 1)'), true))
-      await evaluate('JSON.stringify(scrollTo(0, 0) || true)')
-    }
+    await evaluate('JSON.stringify(scrollTo(0, 200) || true)')
+    await until(async () => assert.equal(await evaluate('JSON.stringify(scrollY > 0 && Math.abs(document.querySelector(".panel-bar").getBoundingClientRect().top) < 1)'), true))
+    await evaluate('JSON.stringify(scrollTo(0, 0) || true)')
   }
   await evaluate('JSON.stringify(document.getElementById("view-dashboard").click() || true)')
   const capture = async name => {

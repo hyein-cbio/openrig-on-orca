@@ -66,15 +66,14 @@ The plugin contributes **exactly one Orca sidebar panel: OpenRig for Orca**. Ope
 orca plugin open local.openrig-for-orca --panel openrig --environment local --json
 ```
 
-The tabs stay pinned as you scroll. The row beneath them shows the environment check, pod selector, or message recipient for the active view. If no pod is selected, Messages links to Dashboard instead.
+The tabs stay pinned as you scroll. The row beneath them shows the environment check or the pod selector.
 
-Inside that one panel are exactly three views, in left-to-right order:
+Inside that one panel are exactly two views, in left-to-right order:
 
-- **Preparation**: tool/daemon checks, installation and account setup, paths, the walkthrough and recorded examples.
-- **Dashboard**: native rig/pod selection, an inventory diagram and seat snapshot, Live Agent, prominent single-seat start reviews, stored user reports and durable task registration.
-- **Messages**: a quick Native queue request to a running seat, with explicit instance/recipient context, a result-workspace picker and manual stored-reply readback. Team creation/launch and configured TUI opening live in Preparation.
+- **Preparation**: tool/daemon checks, installation and account setup, paths, examples, team launch and standalone TUI opening.
+- **Dashboard**: native rig/pod selection, inventory and seat snapshots, Live Agent, single-seat start reviews, seat messages, stored reports and durable tasks.
 
-Topology and examples have no independent Orca panel/tab. Switching the three internal views never installs software, starts an agent/daemon or sends work; opt-in visible Dashboard observations may resume read-only queries. Navigation retains operation drafts and the selected pod, and invalidates an unconfirmed operation review. Read-only discovery does not block access to the dashboard. The HTML, styles, renderer/parser/sanitizer and notices are bundled; rendering needs no CDN or npm installation, but actual pod observations require an explicitly identified running local OpenRig daemon. Live operations retain their existing explicit worker review/confirmation boundary.
+Topology, examples and messages have no independent Orca panel/tab. Switching views never installs software, starts an agent/daemon or sends work; opt-in visible Dashboard observations may resume read-only queries. Navigation retains operation drafts and the selected pod, and invalidates an unconfirmed operation review. Read-only discovery does not block access to the dashboard. The HTML, styles, renderer/parser/sanitizer and notices are bundled; rendering needs no CDN or npm installation, but actual pod observations require an explicitly identified running local OpenRig daemon. Live operations retain their existing explicit worker review/confirmation boundary.
 
 Local-folder installation is also available. Its installed copy is separate from the development folder and requires the same code-execution approval.
 
@@ -110,7 +109,7 @@ Example operations use the same shared destination and review card. Their result
 6. Under **Preparation → OpenRig instance**, choose **Default local TUI** or **Plugin-configured instance**. Click **Check instance** first. If the default TUI has no native record, enter the intended port when prompted and check again. If the instance is reachable, skip startup. Otherwise, only when the check offers a start review, select a local result workspace and open **Review daemon start · no agents**. Confirm only the intended home, database and port. Inspect the result terminal and check the instance again. Dashboard and **Open TUI in Orca…** both use that same observed instance.
 7. In **Dashboard**, use **Refresh pods** for the displayed instance, choose an actual rig/pod, and inspect the timestamped snapshot. To change the observed source, return to Preparation. If routing differs, explicitly use the observed instance before dispatching seat or message operations. To inspect the whole instance in its native TUI, use **Open TUI for this instance…**.
 
-Operation buttons prepare a shared **Review operation** card, not an installation or launch. It identifies destination, source, writes, warnings and exact command and requires explicit confirmation. Operation forms are hidden while reviewing. Cancel or change the internal view to invalidate the review. Executing an operation locks navigation until its response; read-only checks do not.
+Except for the fixed-recipient **Send** in Live Agent, operation buttons prepare a shared **Review operation** card, not an installation or launch. It identifies destination, source, writes, warnings and exact command and requires explicit confirmation. Operation forms are hidden while reviewing. Cancel or change the internal view to invalidate the review. Executing an operation locks navigation until its response; read-only checks do not.
 
 Immediately before execution, confirmed commands are stored as private scripts with mode `0600` under `<data>/actions/`. This accommodates Orca's terminal-command length limit without accepting a command different from the reviewed plan. These scripts contain explicit environment paths and the reviewed command. Instruction plans also contain the entered message, which may be sensitive; never include credentials.
 
@@ -120,7 +119,7 @@ The result card notes when Orca could not verify the terminal tab; an opened ter
 
 ### Dashboard: native rig / pod inventory
 
-The primary **OpenRig pod** selector comes from the native projected seat inventory, not Orca workspaces or the built-in example. Choose a real `rig / pod`; its diagram, seat rows, instruction recipients and durable-task recipients use that exact rig/pod identity. An Orca workspace is only a result-terminal destination, shown alongside seat-start or Messages actions (otherwise in the secondary destination section), and is unnecessary for reading/selecting pods.
+The primary **OpenRig pod** selector comes from the native projected seat inventory, not Orca workspaces or the built-in example. Choose a real `rig / pod`; its diagram, seat rows, instruction recipients and durable-task recipients use that exact rig/pod identity. An Orca workspace is only a result-terminal destination, shown alongside seat-start or seat message actions (otherwise in the secondary destination section), and is unnecessary for reading/selecting pods.
 
 Inventory is a bounded observation snapshot from `rig ps --nodes -A --json --no-cleanup --fields …`, with explicit loopback routing and pod ID/namespace fields. No transcript content, resume token, full graph payload, credential file or arbitrary YAML reference is requested. The list represents registered seat groups, as in the TUI's node-backed pod groups; empty declarations without seats are not synthesized. Unassigned seats are labelled as such. Invalid, incomplete, unavailable or oversized observations stay unavailable, not an empty list or an example fallback. Bounds: 512 seats and 128 groups; diagrams cap at 80 seats without truncating the complete selected-pod list.
 
@@ -204,23 +203,35 @@ The preview does not install or replace an Orca plugin. Installed HTML panels us
 
 ### Send a tracked message
 
-Choose a native pod in **Dashboard**, then open **Messages**. Select a running supported recipient, enter one message (single line, at most 2000 characters), choose the required result workspace, and **Review message**. Busy agents can receive queued work; shell, kernel, stopped, attention-requesting and remote targets remain excluded. The review shows the exact destination, fixed request ID, generated short title, user message and expandable completion guidance. Confirm with **Send message**.
+Choose a native pod in **Dashboard**, then click **Message** on a running supported seat’s card. Enter one message (single line, at most 2000 characters), choose the required result workspace, and click **Review message**. Changing the recipient does not carry the previous draft over. Busy agents can receive queued work; shell, kernel, stopped, attention-requesting and remote targets remain excluded. The review shows the exact destination, fixed request ID, generated short title, user message and expandable completion guidance. Confirm with **Send message**.
 
-Messages reuse the same Native queue-creation path as Dashboard task registration: `rig queue create --id <fixed-id> --source orca-gui@external --destination <seat> --summary=<title> --body-file <private-file> --json`. The plugin creates the row after confirmation; OpenRig performs its default destination nudge. There is no second `rig send`, no `--no-nudge`, and no instruction asking the agent to create another qitem. A short note asks it to claim this existing ID, store its short result in `summary` and full answer in `resolution`, and close truthfully. User text plus guidance remains within the 4000-character Native task body limit.
+Seat messages reuse the same Native queue-creation path as Dashboard task registration: `rig queue create --id <fixed-id> --source orca-gui@external --destination <seat> --summary=<title> --body-file <private-file> --json`. The plugin creates the row after confirmation; OpenRig performs its default destination nudge. There is no second `rig send`, no `--no-nudge`, and no instruction asking the agent to create another qitem. A short note asks it to claim this existing ID, store its short result in `summary` and full answer in `resolution`, and close truthfully. User text plus guidance remains within the 4000-character Native task body limit.
 
 The confirmed body is staged exclusively in a private file, and the saved intent survives ambiguous terminal creation. **Check request / reply** reads the same ID without creating or nudging again, verifies destination/source and immutable request-body hash, and shows recorded state plus a plain stored-resolution excerpt of at most 16 KiB UTF-8. A mutable result summary does not invalidate the request. No reply polling or LLM summary is added. Native TUI RECENTLY FINISHED reads the completed row; Dashboard **Reports for you** can read its resolution from the declared `orca-gui@external` request source.
 
-A registered row or result terminal is not proof of model completion. Native nudges may invoke a model and file edits. One-use expiry, fresh instance/pod/recipient checks and no-automatic-retry behavior remain. The workspace only hosts the CLI result terminal; it is not the agent cwd. The older direct-terminal `send-instruction` worker action is retained for compatibility/regression coverage, but the Messages UI no longer uses it.
+A registered row or result terminal is not proof of model completion. Native nudges may invoke a model and file edits. One-use expiry, fresh instance/pod/recipient checks and no-automatic-retry behavior remain. The workspace only hosts the CLI result terminal; it is not the agent cwd. The older direct-terminal `send-instruction` worker action is retained for compatibility/regression coverage, but the Dashboard message action does not use it.
 
 ### Live Agent in Dashboard
 
 Select a Native pod, then choose **Open Live Agent** on a managed Pi, running Codex, or running `fx` seat card or in its diagram inspector. No result workspace is required. The read-only view uses the bundled pi-esp renderer: only prompts are right-aligned bubbles, replies are inline Markdown, and consecutive tools share one collapsed row whose details update when results arrive. Thinking is also collapsed by default. Scroll up to read without being pulled to the end, or use **Jump to latest**.
 
-Live Agent shows a bounded recent timeline in write order, not token-by-token streaming or Pi's active-branch view. While the panel is visible, it waits for Native to verify the same seat after a stop or resume and replaces the timeline if that seat's Pi history changes. It does not follow a different seat or instance. Hiding the panel pauses the read until you explicitly resume. Nothing is sent to the agent. The viewer uses the installed Orca's theme and adapts only the prompt bubble layout from Orca v1.4.263; it does not embed Orca's chat runtime. See the separate [Orca](src/visualizer/licenses/orca-native-chat@1.4.263/SOURCE.md) and [pi-esp](src/visualizer/licenses/pi-esp@0.1.0/SOURCE.md) provenance and their MIT notices in the package.
+Live Agent shows a bounded recent timeline in write order, not token-by-token streaming or Pi's active-branch view. While the panel is visible, it waits for Native to verify the same seat after a stop or resume and replaces the timeline if that seat's Pi history changes. It does not follow a different seat or instance. Hiding the panel pauses the read until you explicitly resume. Following the timeline sends nothing to the agent. The viewer uses the installed Orca's theme and adapts only the prompt bubble layout from Orca v1.4.263; it does not embed Orca's chat runtime. See the separate [Orca](src/visualizer/licenses/orca-native-chat@1.4.263/SOURCE.md) and [pi-esp](src/visualizer/licenses/pi-esp@0.1.0/SOURCE.md) provenance and their MIT notices in the package.
 
-For Codex, Live Agent follows recorded prompts and replies from the exact thread OpenRig associates with the running seat. The selected profile must have a matching Codex state index entry and local rollout header. It uses the seat’s recorded/declared Codex home when available, otherwise the plugin’s effective `CODEX_HOME` (or `~/.codex`); no other profile or recent session is substituted. It shows recorded messages and tool names, not tool arguments, model-injected context, or token streaming. If the original occupant or thread changes, reopen Live Agent. This view is read-only; use **Messages** to contact a Codex seat.
+For Codex, Live Agent follows recorded prompts and replies from the exact thread OpenRig associates with the running seat. The selected profile must have a matching Codex state index entry and local rollout header. It uses the seat’s recorded/declared Codex home when available, otherwise the plugin’s effective `CODEX_HOME` (or `~/.codex`); no other profile or recent session is substituted. It shows recorded messages and tool names, not tool arguments, model-injected context, or token streaming. If the original occupant or thread changes, reopen Live Agent. This view is read-only; use the Codex seat card’s **Message** button in Dashboard to contact it.
 
 For `fx`, Live Agent follows the verified running session’s completed turns and shows its activity separately. **Terminal preview** optionally shows the recent screen as read-only plain text without attaching to tmux. See [fx prerequisites and limits](docs/FX-LIVE-AGENT.md).
+
+#### Send a follow-up from Live Agent
+
+For a verified, running Pi seat, type in the field below its timeline and click **Send** or press Enter. The worker rechecks the displayed seat and creates one tracked OpenRig request. There is no review screen, workspace picker or result terminal for this action. The latest message and its queue status appear below the composer; **Refresh status** reads the saved reply when it exists. If registration is uncertain, **Check status** reads the original ID instead of resending. Drafts do not follow another seat, Enter does not send while an IME is composing, and `fx` has no composer. Sending may wake the Pi seat and invoke its configured model.
+
+Try the interaction without a daemon, provider, or agent:
+
+```sh
+node scripts/preview-topology.mjs --live-message-demo
+# Open the printed loopback URL; simulated sends and replies stay in the browser.
+# Add ?seat=codex-builder to open the read-only Codex example.
+```
 
 ### Start one registered seat
 

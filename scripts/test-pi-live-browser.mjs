@@ -39,7 +39,7 @@ const manyColumns = Array.from({ length: 32 }, (_, i) => `Oversize ${i}`), overs
 const events = [{ key: 'prompt', kind: 'user', title: 'You', text: 'Read the deployment notes and summarize the checks.' }, { key: 'tool', kind: 'tool', title: 'read', text: 'docs/README.md', toolId: 'call-1' }, { key: 'tool-2', kind: 'tool', title: 'read', text: 'package.json', toolId: 'call-2' }, { key: 'think', kind: 'thinking', title: 'Thinking', text: 'Consider small side effects.' },
   { key: 'intro', kind: 'assistant', title: 'Pi', text: '## Diagnostic complete\n\n**Markdown** and `code`\n\n<img src="/not-an-allowed-source.png">\n\n[Test link](https://invalid.example)\n\n![Alt &amp; `R&amp;D` \\&amp;](https://invalid.example/ignored-image)\n\nR&amp;D and `R&amp;D`; &notit; and &#12345678; stay literal; &#65; renders.\n\n- First paragraph\n\n  Second paragraph\n- [x] done\n- [ ] pending\n\n| Left | Center | Right |\n| :--- | :---: | ---: |\n| One | Two | Three |\n\n[reference-only]: https://invalid.example/private-placeholder' },
   ...Array.from({ length: 18 }, (_, i) => ({ key: `msg-${i}`, kind: 'assistant', title: 'Pi', text: `Recorded fixture ${i + 1}\n\nSecond paragraph for scroll anchoring.` })), { key: 'table-overflow', kind: 'assistant', title: 'Pi', text: oversizedTable }]
-const { server, url } = await startTopologyPreview()
+const { server, url, demoUrl } = await startTopologyPreview(0, { liveMessageDemo: true })
 let page, browserFailure
 try {
   page = (await orca(['tab', 'create', '--worktree', 'current', '--url', url])).browserPageId
@@ -92,7 +92,7 @@ try {
   const confirmStart = () => inFrame("d.getElementById('startup-risk').click();const confirm=d.getElementById('confirm-operation');if(confirm.disabled)return false;confirm.click();return Boolean(p.finishExecute)")
   const piScope = { source: 'tui', instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session }
   await until(waitingForHistory)
-  assert.deepEqual(await inFrame("return ['#pi-live-heading','#pi-live-close','#topology-pi-live','#pi-live .eyebrow'].map(sel=>d.querySelector(sel).textContent)"), ['Live Agent', 'Close Live Agent', 'Open Live Agent', 'NATIVE PI / READ ONLY'])
+  assert.deepEqual(await inFrame("return ['#pi-live-heading','#pi-live-close','#topology-pi-live','#pi-live .eyebrow'].map(sel=>d.querySelector(sel).textContent)"), ['Live Agent', 'Close Live Agent', 'Open Live Agent', 'PI'])
   const pinnedDuringOperation = "return !d.getElementById('pi-live').hidden && d.getElementById('pi-live-status').textContent.startsWith('Waiting') && d.querySelector('#live-seats [data-live-seat]').disabled && !p.calls.some(c=>c.name==='pi-live.stop')"
   await inFrame(`const workspace=d.getElementById('plugin-workspace');workspace.value=${JSON.stringify(workspace.id)};workspace.dispatchEvent(new Event('change'));return true`)
   assert.equal(await preparingStart(), true)
@@ -198,6 +198,41 @@ try {
   await inFrame("d.getElementById('pi-live-close').click();return true")
   await until(() => stopsMatch(5))
   console.log('PASS: Live Agent keeps the original follow while Dashboard stays visible and requires explicit resume after a terminal switch hides it; rendering, scroll anchoring and scope checks passed.')
+  await orca(['goto', '--page', page, '--url', demoUrl])
+  await orca(['viewport', '--page', page, '--width', '390', '--height', '844'])
+  const demo = body => evaluate(`JSON.stringify((()=>{const $=id=>document.getElementById(id);${body}})())`)
+  await until(() => demo("return $('pi-live-target')?.textContent.includes('builder@demo')&&!$('live-message-text').disabled"))
+  await demo("const field=$('live-message-text');field.value='\uD6C4\uC18D \uC694\uCCAD';field.dispatchEvent(new Event('input'));field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));return true")
+  assert.equal(await demo("return $('plugin-review').hidden&&$('live-message-result').hidden&&!$('live-message-send').disabled&&$('plugin-workspace').value===''"), true)
+  const openDemoSeat = id => demo(`const button=[...document.querySelectorAll('#live-seats [data-live-seat]')].find(b=>JSON.parse(b.dataset.liveSeat)[1]===${JSON.stringify(id)});if(!button||button.disabled)return false;button.click();return true`)
+  assert.equal(await openDemoSeat('reviewer'), true)
+  await until(() => demo("return $('pi-live-target').textContent.includes('reviewer@demo')&&!$('live-message-text').disabled"))
+  assert.equal(await demo("return $('live-message-text').value===''&&$('live-message-send').disabled"), true)
+  assert.equal(await openDemoSeat('fx-observer'), true)
+  await until(() => demo("return $('pi-live-target').textContent.includes('fx-observer@demo')&&$('live-message-controls').hidden"))
+  assert.equal(await openDemoSeat('codex-builder'), true)
+  await until(() => demo("return $('pi-live-runtime').textContent==='CODEX'&&document.querySelector('[aria-label=\"Codex transcript\"]')?.textContent.includes('verify the staged package')&&$('live-message-controls').hidden&&$('fx-live-preview-toggle').hidden"))
+  assert.deepEqual(await demo("return [...document.querySelectorAll('[role=tab]')].map(tab=>tab.textContent)"), ['Preparation', 'Dashboard'])
+  await demo("document.querySelector('[aria-label=\"Message codex-builder\"]').click();return true")
+  assert.equal(await demo("return !$('seat-message').hidden&&$('seat-message-target').textContent==='Message codex-builder'&&document.activeElement===$('instruction-text')&&$('plugin-workspace').closest('#seat-message-destination')!==null"), true)
+  await demo("const field=$('instruction-text'),workspace=$('plugin-workspace');field.value='Codex follow-up';field.dispatchEvent(new Event('input'));workspace.value='demo-results';workspace.dispatchEvent(new Event('change'));document.querySelector('[data-operation=send-message]').click();return true")
+  await until(() => demo("return !$('plugin-review').hidden&&$('review-target').textContent.includes('Destination: codex-builder@demo')&&$('review-content').textContent==='Codex follow-up'&&$('plugin-task').hidden&&document.activeElement===$('review-title')"))
+  await demo("$('confirm-operation').click();return true")
+  await until(() => demo("return !$('plugin-task').hidden&&$('task-state').textContent.includes('codex-builder@demo')&&$('seat-message').hidden"))
+  await demo("$('check-task').click();return true")
+  await until(() => demo("return $('task-resolution').textContent.includes('copyable command')"))
+  const codexReceipt = await demo("return $('receipt-summary').textContent")
+  assert.equal(await openDemoSeat('builder'), true)
+  await until(() => demo("return $('live-message-text').value==='\uD6C4\uC18D \uC694\uCCAD'&&!$('live-message-send').disabled"))
+  await demo("$('live-message-send').click();return true")
+  await until(() => demo("return $('live-request-state').textContent==='Queued'&&$('live-message-text').value===''&&$('plugin-review').hidden"))
+  assert.equal(await demo("return $('receipt-summary').textContent"), codexReceipt, 'Sending from Pi must not replace the existing Dashboard terminal receipt')
+  assert.equal(await demo("return $('live-request-message').textContent==='\uD6C4\uC18D \uC694\uCCAD'&&!document.querySelector('.pi-esp-feed').textContent.includes('\uD6C4\uC18D \uC694\uCCAD')&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"), true)
+  await demo("$('live-request-check').click();return true")
+  await until(() => demo("return $('live-request-state').textContent==='Done'&&$('live-request-reply-body').textContent.includes('copyable command')"))
+  await demo("const input=$('live-message-text');input.value='Keyboard send';input.dispatchEvent(new Event('input'));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));return true")
+  await until(() => demo("return $('live-request-state').textContent==='Queued'&&$('live-request-message').textContent==='Keyboard send'&&$('live-message-text').value===''"))
+  console.log('PASS: two tabs; Dashboard sends a reviewed message to the Codex seat and reads the reply; Pi Live Agent still sends without a review, workspace or terminal.')
 } catch (error) {
   browserFailure = error
   throw error

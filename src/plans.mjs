@@ -8,7 +8,7 @@ import { prepareLaunchReview } from './launch-review.mjs'
 import { exampleBundle, writeExampleCommand } from './examples.mjs'
 import { canInstruct, instructionEndpoint, instructionTextError } from './seat-instructions.mjs'
 import { canStartSeat, canQueueTask, taskTextError, messageRequest } from './seat-tasks.mjs'
-import { taskBodyPath } from './task-files.mjs'
+import { queueCreateArgs, taskBodyPath } from './task-files.mjs'
 
 export const SOURCES = {
   rig: 'https://github.com/mvschwarz/openrig',
@@ -120,7 +120,7 @@ export async function buildPlan(action, config, snapshot, workspace, input = {},
       title = action === 'send-message' ? `Send request to ${seat.session}` : `Register task for ${seat.session}`
       writes = [instanceDirectory(config), queueTask.bodyFile, 'One durable queue row and the native destination nudge/message history']
       warnings = ['This registers work with the selected destination; it does not claim that the agent accepted, completed or independently verified the work. Native nudges may invoke a paid model.', 'The source orca-gui@external is a declared external source, not an authenticated human or a forged seat identity. No guaranteed human reply route is created.', 'The preassigned task ID is not proof of persistence. After confirmation, use Check task registration to read the matching row without creating or nudging again. A missing row or timeout is not permission to create another ID for the same work.', 'The title/body are saved in private action files and native queue history. Do not include credentials. The destination workspace only hosts the result terminal and does not change the agent cwd.']
-      command = `${local} ${shellCommand(rig.file, [...rig.args, 'queue', 'create', '--id', id, '--source', 'orca-gui@external', '--destination', seat.session, `--summary=${queueTask.summary}`, '--body-file', queueTask.bodyFile, '--json'])}`
+      command = `${local} ${shellCommand(rig.file, [...rig.args, ...queueCreateArgs(queueTask)])}`
     }
   } else if (action === 'send-instruction') {
     if (!snapshot.installed) throw fail('dependencies_missing', 'Verify Node, OpenRig, tmux and SQLite first')

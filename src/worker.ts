@@ -4,10 +4,10 @@ import { buildPlan, fingerprint, PlanStore } from './plans.mjs'
 import { stageAction } from './action-files.mjs'
 import { stageLaunchProgram } from './launch-review.mjs'
 import { createTerminalView, persistTerminalReceipt, revealTerminal } from './terminal-receipt.mjs'
-import { configFrom, daemonState, discover, fail, listInstructionSeats, listSeats, run } from './runtime.mjs'
+import { configFrom, daemonState, discover, environment, fail, listInstructionSeats, listSeats, rigInvocation, run } from './runtime.mjs'
 import { canInstruct, instructionTextError } from './seat-instructions.mjs'
-import { canStartSeat, canQueueTask, liveSeatRuntime, taskTextError, sameSeatDefinition } from './seat-tasks.mjs'
-import { stageTaskBody, taskHash, validTaskId, checkTask } from './task-files.mjs'
+import { canStartSeat, canQueueTask, liveSeatRuntime, taskTextError, sameSeatDefinition, messageRequest } from './seat-tasks.mjs'
+import { stageTaskBody, taskHash, validTaskId, checkTask, queueCreateArgs, taskBodyPath } from './task-files.mjs'
 import { readPodInventory, connectedPodConfig, assertPodInstance, podConnection } from './pod-inventory.mjs'
 import { resolveTuiConsole, recheckTuiConsole } from './tui-console.mjs'
 import { inspectDaemonTarget, resolveDaemonStart, recheckDaemonStart } from './daemon-start.mjs'
@@ -18,12 +18,12 @@ import { prepareCodexSource, preparePiSource, readNativePiIdentity, samePiSeat }
 import { prepareFxLive } from './fx-live-source.mjs'
 import { PiLiveSessions } from './pi-live-session'
 import { podKeyOf, seatInPod } from './pods.mjs'
-import type { Config, ExampleRecord, PiLiveScope, Seat, Workspace, Snapshot } from './protocol'
+import type { Config, ExampleRecord, LiveMessageResult, PiLiveScope, Seat, Workspace, Snapshot } from './protocol'
 
 const CONFIG = 'config.v1'
 
 export default function activate(orca: OrcaWorkerApi): void {
-  const plans = new PlanStore(), livePi = new PiLiveSessions()
+  const plans = new PlanStore(), livePi = new PiLiveSessions(), sending = new Set<string>()
   const getConfig = async (): Promise<Config> => configFrom((await orca.storage.get(CONFIG)) || {})
   let routingRevision = 0, configurationWrites = 0
   async function storeConfig(config: Config) {
@@ -104,6 +104,43 @@ export default function activate(orca: OrcaWorkerApi): void {
   }))
   orca.panels.handle('pi-live.read', (input, { panel, signal }) => livePi.read(panel.id, input?.id, signal, input?.preview === true))
   orca.panels.handle('pi-live.stop', (input, { panel }) => livePi.stop(panel.id, input?.id))
+  // An explicit Send only allows one pinned Native queue request, not an arbitrary command.
+  orca.panels.handle('live-message.send', async (input, { signal }): Promise<LiveMessageResult> => {
+    const reject = (detail: string): LiveMessageResult => ({ outcome: 'rejected', detail })
+    const id = input?.requestId, problem = instructionTextError(input?.message)
+    if (!validTaskId(id) || problem || (input.runtime !== undefined && input.runtime !== 'pi') || typeof input.session !== 'string' || !/^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+$/.test(input.session) || input.session.length > 200)
+      return reject(problem || 'Choose a running Pi seat.')
+    const unknown = (): LiveMessageResult => ({ outcome: 'attempted', task: { id, destination: input.session, registration: 'unverified', state: 'unknown', detail: 'Check request status.' } })
+    if (sending.has(id)) return unknown()
+    sending.add(id)
+    const storageKey = `task:${id}`
+    let bodyFile: string | undefined, stored = false, dispatched = false
+    try {
+      if (await orca.storage.get(storageKey)) return unknown()
+      const revision = routingRevision, config = await getConfig(), configStamp = JSON.stringify(config), execute = abortable(signal)
+      const snapshot = await discover(config, { checkProviders: false, execute })
+      const { catalog, seat } = await liveSeat(config, snapshot, input, execute)
+      if (!snapshot.installed || !catalog.connection.matchesConfigured || !canQueueTask(seat)) return reject('This Pi seat isn’t available for messages.')
+      const task = { ...messageRequest(input.message, id), id, destination: seat.session, bodyFile: taskBodyPath(config.root, id) }
+      const rig = await rigInvocation(snapshot.tools.rig, snapshot.tools.node)
+      await stageTaskBody(config.root, task)
+      bodyFile = task.bodyFile
+      const record = { id, destination: task.destination, summary: task.summary, bodyHash: taskHash(task.body), source: 'orca-gui@external', config: configStamp }
+      await orca.storage.set(storageKey, record); stored = true
+      await assertPodInstance(config, input.instanceKey)
+      if (configurationWrites || routingRevision !== revision || signal.aborted) return reject('The instance changed or the send was canceled.')
+      dispatched = true
+      await run(rig.file, [...rig.args, ...queueCreateArgs(task)], { signal, timeout: 15000,
+        env: { ...environment({ ...config, nodePath: snapshot.tools.node, tmuxPath: snapshot.tools.tmux }), OPENRIG_NO_KERNEL: '1' } })
+      return { outcome: 'attempted', task: await checkTask(config, snapshot, record, execute) }
+    } catch {
+      return dispatched ? unknown() : reject('Couldn’t send to this Pi seat. Refresh and try again.')
+    } finally {
+      if (bodyFile) await unlink(bodyFile).catch(() => {})
+      if (stored && !dispatched) await orca.storage.set(storageKey, null).catch(() => {})
+      sending.delete(id)
+    }
+  })
   orca.panels.handle('pods.list', async (input, { signal }) => {
     const config = await getConfig(), { snapshot, execute } = await observationTools(config, signal)
     return readPodInventory(config, snapshot, input?.source || 'tui', execute)
@@ -212,7 +249,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('task.check', async (input, { signal }) => {
     if (!validTaskId(input.id)) throw fail('task_unowned', 'Choose a task ID prepared by this plugin')
     const record = await orca.storage.get(`task:${input.id}`)
-    if (!record || typeof record !== 'object' || Array.isArray(record) || record.id !== input.id || typeof record.config !== 'string' || typeof record.destination !== 'string' || typeof record.summary !== 'string' || typeof record.bodyHash !== 'string' || !/^[a-f0-9]{64}$/.test(record.bodyHash) || (record.source !== undefined && record.source !== 'orca-gui@external')) throw fail('task_unowned', 'No saved request exists for this ID; inspect the original result terminal before any retry')
+    if (!record || typeof record !== 'object' || Array.isArray(record) || record.id !== input.id || typeof record.config !== 'string' || typeof record.destination !== 'string' || typeof record.summary !== 'string' || typeof record.bodyHash !== 'string' || !/^[a-f0-9]{64}$/.test(record.bodyHash) || (record.source !== undefined && record.source !== 'orca-gui@external')) throw fail('task_unowned', 'No saved request exists for this ID; check the original outcome before any retry')
     const config = await getConfig(), execute = abortable(signal)
     return checkTask(config, await discover(config, { checkProviders: false, execute }), record, execute)
   })

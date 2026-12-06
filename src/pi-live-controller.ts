@@ -13,7 +13,7 @@ interface View {
   hide(): void
 }
 interface Selection { scope: PiLiveScope; label: string }
-interface Follow extends Selection { id: string; cancel: AbortController; waiting?: boolean; preview?: symbol; timer?: ReturnType<typeof setTimeout> }
+interface Follow extends Selection { id: string; cancel: AbortController; waiting?: boolean; verified?: boolean; preview?: symbol; timer?: ReturnType<typeof setTimeout> }
 const labelFor = (runtime: PiLiveScope['runtime']) => runtime === 'codex' ? 'Codex' : runtime === 'fx' ? 'fx' : 'Pi'
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 
@@ -55,6 +55,7 @@ export function createPiLiveController(request: Request | null, view: View, matc
       sync()
       if (follow !== current) return
       if (batch?.id !== current.id || !Array.isArray(batch.events) || batch.events.length > 24) throw new Error('Unexpected Live Agent response')
+      current.verified = !batch.waiting
       if (batch.waiting) {
         if (!current.waiting || current.preview) { current.preview = undefined; reset(current) }
         current.waiting = true
@@ -68,7 +69,7 @@ export function createPiLiveController(request: Request | null, view: View, matc
         if (fx) {
           const activity = batch.activity === 'working' ? 'Working (current turn in progress)' : batch.activity === 'idle' ? 'Idle' : 'Unknown'
           view.status(`${batch.more ? 'Loading recent completed fx turns…' : 'Following completed fx turns'} · Activity: ${activity}`)
-        } else view.status(batch.more ? 'Loading recent records…' : 'Following recorded messages')
+        } else view.status(batch.more ? 'Loading recent records…' : '')
       }
       current.timer = setTimeout(() => { void poll(current, false) }, batch.waiting ? WAIT_MS : batch.more ? CATCHUP_MS : POLL_MS)
     } catch (error) {
@@ -87,5 +88,6 @@ export function createPiLiveController(request: Request | null, view: View, matc
     follow = current; reset(current); view.status(`Verifying the selected ${labelFor(scope.runtime)} seat…`)
     void poll(current, true); return true
   }
-  return { open, close, sync, toggleTerminalPreview, resume: () => selection ? open(selection.scope, selection.label) : false }
+  return { open, close, sync, toggleTerminalPreview, target: () => selection && ({ ...selection, verified: follow?.verified === true }),
+    resume: () => selection ? open(selection.scope, selection.label) : false }
 }
