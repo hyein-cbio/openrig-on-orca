@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
 
+export async function checkPanelTabs(evaluate, until) {
+  await until(async () => assert.deepEqual(await evaluate(`JSON.stringify([...document.querySelectorAll('[role="tab"]')].map(tab => [tab.textContent.trim(), tab.getAttribute('aria-controls')]))`), [
+    ['Preparation', 'preparation-view'], ['Dashboard', 'dashboard-view']
+  ]))
+}
+
 // Synthetic snapshots only; no plugin bridge, native reads, agent sessions or writes.
 // Shared by the disposable live suite and the standalone browser regression runner.
 export async function checkTopologyDrilldown(evaluate, until, capture = async () => {}) {

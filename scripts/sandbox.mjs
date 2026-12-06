@@ -15,7 +15,7 @@ import { exampleBundle, writeExampleCommand } from '../src/examples.mjs'
 import { prepareLaunchReview, stageLaunchProgram } from '../src/launch-review.mjs'
 import { assertPiReconnectReport, cleanCiEnvironment, formatSandboxError, invokeOrcaJson, optionValue, processSampleState, sandboxConfig, seedFreshOrcaProfile } from './ci-support.mjs'
 import { startTopologyPreview } from './preview-topology.mjs'
-import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
+import { checkPanelTabs, checkTopologyDrilldown } from './topology-browser-checks.mjs'
 import { messageRequest } from '../src/seat-tasks.mjs'
 import { launchTestDesktop, checkPiLiveReconnect, instrumentReconnectWorker } from './pi-live-reconnect.mjs'
 
@@ -444,7 +444,8 @@ sandbox: try {
   previewPage = (await orca(['tab', 'create', '--worktree', `path:${project}`, '--url', preview.url])).result.browserPageId
   const evaluate = async expression => JSON.parse((await orca(['eval', '--page', previewPage, '--expression', expression])).result.result)
   await orca(['viewport', '--page', previewPage, '--width', '1200', '--height', '1200'])
-  await until(async () => assert.equal(await evaluate('JSON.stringify(document.querySelectorAll(\'[role="tab"]\').length)'), 3))
+  browserStep = 'panel-navigation'
+  await checkPanelTabs(evaluate, until)
   await evaluate('JSON.stringify(document.getElementById("view-dashboard").click() || true)')
   assert.equal(await evaluate('JSON.stringify(document.querySelectorAll("#diagram svg").length)'), 0)
   assert.equal(await evaluate('JSON.stringify(document.getElementById("workspace-destination-control").parentElement.id)'), 'dashboard-destination')
@@ -738,7 +739,7 @@ sandbox: try {
     assert.equal(shot.result.pendingRequests || 0, 0)
   }
   report.visual = 'captured-seeded-profile'
-  check('unified-panel', 'One native HTML panel captured in light/dark; its three-view navigation, inline diagram selection and internal walkthrough exercised in the isolated browser without a worker bridge')
+  check('unified-panel', 'One native HTML panel captured in light/dark; its two-tab navigation, inline diagram selection and internal walkthrough exercised in the isolated browser without a worker bridge')
   if (keep) console.log('Keeping this disposable daemon and plugin loaded for manual inspection.')
   report.exitCode = 0
 } catch (error) {

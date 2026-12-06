@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { startTopologyPreview } from './preview-topology.mjs'
-import { checkTopologyDrilldown } from './topology-browser-checks.mjs'
+import { checkPanelTabs, checkTopologyDrilldown } from './topology-browser-checks.mjs'
 
 const exec = promisify(execFile)
 const cli = process.env.ORCA_CLI_COMMAND || (process.env.ORCA_DEV_REPO_ROOT ? 'orca-dev' : process.platform === 'linux' && !process.env.ORCA_WORKSPACE_ID ? 'orca-ide' : 'orca')
@@ -28,8 +28,7 @@ try {
   page = (await orca(['tab', 'create', '--url', url])).browserPageId
   const evaluate = async expression => JSON.parse((await orca(['eval', '--page', page, '--expression', expression])).result)
   const narrow = process.argv.includes('--narrow')
-  await until(async () => assert.equal(await evaluate('JSON.stringify(Boolean(document.getElementById("view-dashboard")))'), true))
-  assert.deepEqual(await evaluate('JSON.stringify([...document.querySelectorAll("[role=tab]")].map(t=>t.textContent))'), ['Preparation', 'Dashboard'])
+  await checkPanelTabs(evaluate, until)
   for (const view of ['preparation', 'dashboard']) {
     await evaluate(`JSON.stringify(document.getElementById("view-${view}").click() || true)`)
     if (view === 'preparation') {
