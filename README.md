@@ -2,7 +2,7 @@
 
 **tmux-backed OpenRig, Orca-fronted UI.** An Orca plugin that works without a preinstalled OpenRig. OpenRig retains ownership of team execution and seat lifecycles; Orca provides setup guidance, team TUI terminals, and read-only agent timelines.
 
-> Early release `0.1.2`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
+> Current checkout version: `0.1.3`. Real Orca/OpenRig integration has been validated on macOS. Linux installer branches have unit coverage; remote workspaces and native Windows are not supported yet.
 
 ## License and trust
 
@@ -32,7 +32,7 @@ If you already installed managed OpenRig, stop its running teams and daemon befo
 
 Intel and Apple Silicon use the same plugin and installation path. On Intel, use native x64 Orca and Node; the plugin checks for OpenRig, tmux and a working SQLite binding. See [Intel Mac setup and verification](docs/INTEL-MAC.md).
 
-Once a release is listed, find it in the [Orca plugin directory](https://orca.dev/plugins/hyein-cbio/openrig-on-orca), or install the version directly from Git:
+Once a release is listed, find it in the [Orca plugin directory](https://orca.dev/plugins/hyein-cbio/openrig-on-orca), or install a published tag directly from Git, for example:
 
 ```sh
 orca plugin install hyein-cbio/openrig-on-orca@v0.1.2 --json
