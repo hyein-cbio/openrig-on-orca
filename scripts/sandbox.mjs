@@ -637,17 +637,16 @@ sandbox: try {
     };
   })())`), {
     seats: ['codex', 'fx', 'pi'],
-    openers: [piSeat, fxSeat].map(seat => ({ key: seat.key, label: 'Open Live Agent', enabled: true })).sort((a, b) => a.key.localeCompare(b.key))
+    openers: [piSeat, fxSeat, codexSeat].map(seat => ({ key: seat.key, label: 'Open Live Agent', enabled: true })).sort((a, b) => a.key.localeCompare(b.key))
   }))
   for (const seat of [codexSeat, piSeat, fxSeat]) {
-    const eligible = seat.runtime !== 'codex'
     await until(async () => assert.deepEqual(await evaluate(`JSON.stringify((()=>{
       const d=${controlDoc}, label=${JSON.stringify(`Inspect ${seat.logicalId}`)};
       const node=[...d.querySelectorAll('#diagram [role="button"]')].find(node=>node.getAttribute('aria-label')===label);
       node?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
       const live=d.getElementById('topology-pi-live');
       return {runtime:d.getElementById('detail-runtime').textContent,visible:!live.hidden,key:live.hidden?null:live.dataset.liveSeat,enabled:!live.hidden&&!live.disabled};
-    })())`), { runtime: seat.runtime, visible: eligible, key: eligible ? seat.key : null, enabled: eligible }))
+    })())`), { runtime: seat.runtime, visible: true, key: seat.key, enabled: true }))
   }
   assert.deepEqual(await evaluate(`JSON.stringify(window.reportControlProbe.calls.filter(call=>call.name.startsWith('pi-live.')))`), [], 'Selecting a seat must not start a follow')
   await evaluate(`JSON.stringify((${controlDoc}.getElementById('topology-pi-live').click(),true))`)
@@ -681,7 +680,7 @@ sandbox: try {
   })
   await evaluate(`JSON.stringify((${controlDoc}.getElementById('pi-live-close').click(),true))`)
   await until(async () => assert.equal(await evaluate(`JSON.stringify(${controlDoc}.getElementById('pi-live').hidden&&window.reportControlProbe.calls.some(call=>call.name==='pi-live.stop'&&call.input.id===${JSON.stringify(followId)}))`), true))
-  check('live-agent-controls', 'The generated panel offers Live Agent on Pi and running Fx seat cards and topology, not Codex. A synthetic bridge verifies the exact Fx follow scope, activity, completed turn, opt-in plain-text preview and close; no worker or real Fx session was used')
+  check('live-agent-controls', 'The generated panel offers Live Agent on Pi, running Fx and running Codex seat cards and topology. A synthetic bridge verifies the exact Fx follow scope, activity, completed turn, opt-in plain-text preview and close; no worker or real Fx session was used')
   browserStep = 'messages-controls'
   await evaluate(`(()=>{const d=${controlDoc};window.reportControlProbe.liveControlFixture=false;window.reportControlProbe.messageFixture=true;window.reportControlProbe.messageNavigationCount=window.reportControlProbe.calls.length;d.getElementById('view-messages').click();const input=d.getElementById('instruction-text');input.value='Fixture-only message; never send';input.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify(true)})()`)
   assert.equal(await evaluate(`JSON.stringify((()=>{const d=${controlDoc};return d.querySelectorAll('[role="tab"]').length===3&&d.getElementById('view-messages').getAttribute('aria-selected')==='true'&&d.getElementById('dashboard-view').hidden&&!d.getElementById('messages-view').hidden&&d.getElementById('instruction-text').closest('[role="tabpanel"]').id==='messages-view'&&d.getElementById('task-body').closest('[role="tabpanel"]').id==='dashboard-view'&&d.getElementById('workspace-destination-control').parentElement.id==='messages-destination'&&d.getElementById('plugin-review').hidden&&window.reportControlProbe.calls.length===window.reportControlProbe.messageNavigationCount;})())`), true)

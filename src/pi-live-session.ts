@@ -8,9 +8,9 @@ const MAX_VIEWERS = 8
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)
 const closed = () => fail('pi_live_closed', 'Live Agent stopped. Open it again to verify the selected seat.')
 type Identity = Parameters<typeof readPiLiveTail>[0]
-interface PiSource { initial: Identity | null; resolve: (signal: AbortSignal) => Promise<Identity | null>; assertCurrent?: () => void }
+interface FileSource { initial: Identity | null; resolve: (signal: AbortSignal) => Promise<Identity | null>; assertCurrent?: () => void; equal?: (a: Identity, b: Identity) => boolean }
 interface FxSource { readFx: (signal: AbortSignal, preview: boolean) => Promise<Omit<PiLiveBatch, 'id'>> }
-type BoundSource = PiSource | FxSource
+type BoundSource = FileSource | FxSource
 interface Slot { id: string; cancel: AbortController; source?: BoundSource; history?: Identity; cursor: PiLiveCursor | null; expires: number; busy: boolean }
 
 // The bridge never gets a path or an offset. A caller may hold only its own
@@ -77,14 +77,15 @@ export class PiLiveSessions {
     }
     const history = starting ? source.initial : await source.resolve(signal)
     if (!history) return this.waitForHistory(slot, signal)
-    const unchanged = slot.history && samePiIdentity(slot.history, history)
+    const equal = source.equal ?? samePiIdentity
+    const unchanged = slot.history && equal(slot.history, history)
     const rebound = Boolean(slot.history && !unchanged)
     let batch
     try { batch = await readPiLiveTail(history, unchanged ? slot.cursor : null, signal) }
     catch (error) {
       signal.throwIfAborted()
       const latest = await source.resolve(signal)
-      if (latest && samePiIdentity(history, latest)) throw error // The current file itself failed integrity checks.
+      if (latest && equal(history, latest)) throw error // The current file itself failed integrity checks.
       return this.waitForHistory(slot, signal)
     }
     const { cursor, ...result } = batch
@@ -92,7 +93,7 @@ export class PiLiveSessions {
     // Rebind only through the pinned-seat resolver on the next poll.
     if (!unchanged || result.events.length || result.skippedRecords) {
       const latest = await source.resolve(signal)
-      if (!latest || !samePiIdentity(history, latest)) return this.waitForHistory(slot, signal)
+      if (!latest || !equal(history, latest)) return this.waitForHistory(slot, signal)
     }
     signal.throwIfAborted()
     source.assertCurrent?.() // A routing write may start while the final async verification is completing.

@@ -6,7 +6,7 @@ import { stageLaunchProgram } from './launch-review.mjs'
 import { createTerminalView, persistTerminalReceipt, revealTerminal } from './terminal-receipt.mjs'
 import { configFrom, daemonState, discover, fail, listInstructionSeats, listSeats, run } from './runtime.mjs'
 import { canInstruct, instructionTextError } from './seat-instructions.mjs'
-import { canStartSeat, canQueueTask, canFollowPiSeat, canFollowFxSeat, taskTextError, sameSeatDefinition } from './seat-tasks.mjs'
+import { canStartSeat, canQueueTask, liveSeatRuntime, taskTextError, sameSeatDefinition } from './seat-tasks.mjs'
 import { stageTaskBody, taskHash, validTaskId, checkTask } from './task-files.mjs'
 import { readPodInventory, connectedPodConfig, assertPodInstance, podConnection } from './pod-inventory.mjs'
 import { resolveTuiConsole, recheckTuiConsole } from './tui-console.mjs'
@@ -14,7 +14,7 @@ import { inspectDaemonTarget, resolveDaemonStart, recheckDaemonStart } from './d
 import { readUserReports } from './user-reports.mjs'
 import { readSeatReport } from './seat-reports.mjs'
 import { readPodRelations } from './pod-relations.mjs'
-import { preparePiSource, readNativePiIdentity, samePiSeat } from './pi-live-source.mjs'
+import { prepareCodexSource, preparePiSource, readNativePiIdentity, samePiSeat } from './pi-live-source.mjs'
 import { prepareFxLive } from './fx-live-source.mjs'
 import { PiLiveSessions } from './pi-live-session'
 import { podKeyOf, seatInPod } from './pods.mjs'
@@ -43,11 +43,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   async function liveSeat(config: Config, snapshot: Snapshot, input: PiLiveScope, execute: typeof run) {
     const runtime = input.runtime ?? 'pi'
-    if (!['pi', 'fx'].includes(runtime) || !['tui', 'configured'].includes(input.source) || typeof input.instanceKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.instanceKey) ||
+    if (!['pi', 'fx', 'codex'].includes(runtime) || !['tui', 'configured'].includes(input.source) || typeof input.instanceKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.instanceKey) ||
       typeof input.podKey !== 'string' || !input.podKey || input.podKey.length > 1000 || typeof input.seatKey !== 'string' || !input.seatKey || input.seatKey.length > 1000) throw fail('live_seat_required', 'Select one supported seat from Native topology.')
     const catalog = await readPodInventory(config, snapshot, input.source, execute)
     const pod = catalog.pods.find(p => p.key === input.podKey), seat = catalog.seats.find(s => s.key === input.seatKey && seatInPod(s, pod))
-    const supported = runtime === 'fx' ? canFollowFxSeat(seat) : canFollowPiSeat(seat)
+    const supported = liveSeatRuntime(seat) === runtime
     if (catalog.connection.key !== input.instanceKey || !pod || !seat || !supported || seat.session !== input.session) throw fail('live_seat_changed', 'The selected Native seat, pod or instance is unavailable or changed. No session was guessed.')
     return { catalog, seat }
   }
@@ -87,6 +87,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       assertRevision()
     }
     if (input.runtime === 'fx') return prepareFxLive(config, snapshot, catalog.connection, seat, { verifyRoute, assertCurrent: assertRevision }, active)
+    if (input.runtime === 'codex') return prepareCodexSource(config, snapshot, catalog.connection, seat, verifyRoute, assertRevision, active)
     const source = await preparePiSource(config, snapshot, catalog.connection, seat)
     assertRevision()
     const read = (signal: AbortSignal) => readNativePiIdentity(source, { signal, live: true })

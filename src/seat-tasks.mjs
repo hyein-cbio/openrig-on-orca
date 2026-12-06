@@ -13,9 +13,15 @@ const canonicalSession = value => typeof value === 'string' && value.length <= 2
 export function canFollowPiSeat(seat) {
   return managedAgent(seat) && seat.runtime === 'pi' && canonicalSession(seat.session)
 }
+export function canFollowCodexSeat(seat) {
+  return managedAgent(seat) && seat.runtime === 'codex' && seat.status === 'running' && canonicalSession(seat.session)
+}
 export function canFollowFxSeat(seat) {
   return Boolean(seat && seat.runtime === 'fx' && seat.status === 'running' && seat.rigNameKnown !== false && identifier(seat.rigId) && identifier(seat.logicalId) &&
     typeof seat.rigName === 'string' && seat.rigName.trim().toLowerCase() !== 'kernel' && canonicalSession(seat.session))
+}
+export function liveSeatRuntime(seat) {
+  return canFollowPiSeat(seat) ? 'pi' : canFollowFxSeat(seat) ? 'fx' : canFollowCodexSeat(seat) ? 'codex' : null
 }
 export function canStartSeat(seat) {
   return managedAgent(seat) && !seat.attention && seat.lifecycle !== 'running' && seat.lifecycle !== 'attention_required' &&

@@ -2,7 +2,7 @@ import { createPluginSession, CONFIG_FIELDS } from './plugin-state.mjs'
 import { EXAMPLE_STEPS } from './example-story.mjs'
 import { workspaceLabel, workspaceOptions } from './workspace-labels.mjs'
 import { instructionTextError } from './seat-instructions.mjs'
-import { canQueueTask, canStartSeat, canFollowPiSeat, canFollowFxSeat, managedAgent } from './seat-tasks.mjs'
+import { canQueueTask, canStartSeat, liveSeatRuntime, managedAgent } from './seat-tasks.mjs'
 import { describeObservationTimes, watchPanelVisibility } from './refresh-loop.mjs'
 import { createPiLiveController } from './pi-live-controller.ts'
 import { createPiLiveView } from './pi-live-view.ts'
@@ -61,9 +61,9 @@ function liveScope(key) {
   const pod = session.selectedPod(), connection = liveConnection(session.state, pod)
   if (!connection) return null
   const seat = session.podSeats().find(seat => seat.key === key)
-  const fx = canFollowFxSeat(seat)
-  if (!fx && !canFollowPiSeat(seat)) return null
-  return { scope: { source: connection.source, instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session, ...(fx ? { runtime: 'fx' } : {}) }, label: `${seat.rigName} / ${seat.logicalId} · ${seat.session}` }
+  const runtime = liveSeatRuntime(seat)
+  if (!runtime) return null
+  return { scope: { source: connection.source, instanceKey: connection.key, podKey: pod.key, seatKey: seat.key, session: seat.session, ...(runtime === 'pi' ? {} : { runtime }) }, label: `${seat.rigName} / ${seat.logicalId} · ${seat.session}` }
 }
 const live = createPiLiveController(bridge, { ...liveView, hide() {
   const heldFocus = liveRoot.contains(document.activeElement)
@@ -199,9 +199,8 @@ function renderSeats(state) {
   list.replaceChildren(...rows.map(seat => {
     const card = element('article', undefined, 'seat-card')
     card.append(element('h3', `${seat.rigName} / ${seat.logicalId}`), element('p', `Status: ${seat.status}${seat.attention ? ' · needs attention' : ''}`, 'seat-lifecycle'), element('p', `Activity: ${seat.activity} · Runtime: ${seat.runtime}`, 'seat-activity'), element('code', seat.session || 'No session yet'))
-    if (seat.runtime === 'pi' || seat.runtime === 'fx') {
-      const fx = seat.runtime === 'fx'
-      const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !(fx ? canFollowFxSeat(seat) : canFollowPiSeat(seat))
+    if (['pi', 'fx', 'codex'].includes(seat.runtime)) {
+      const button = element('button', 'Open Live Agent'); button.type = 'button'; button.dataset.liveSeat = seat.key; button.disabled = !liveAvailable || !liveSeatRuntime(seat)
       button.addEventListener('click', () => openLive(seat.key, button))
       if (seat.key === liveSeatToRefocus && !button.disabled) replacement = button
       card.append(button)

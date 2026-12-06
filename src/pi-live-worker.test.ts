@@ -100,3 +100,84 @@ test('loaded Live Agent worker follows verified changes only within the exact Na
     try { await worker?.deactivate() } finally { await rm(root, { recursive: true, force: true }) }
   }
 })
+
+test('Codex Live Agent reads the exact indexed rollout and stops when its Native thread changes', async t => {
+  const rig = process.env.OPENRIG_TEST_RIG
+  if (!rig) { t.skip('Set OPENRIG_TEST_RIG to use the installed SQLite binding with synthetic Codex files'); return }
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'orca-live-codex-worker-')))
+  let worker: Awaited<ReturnType<typeof mountWorker>> | undefined
+  try {
+    const require = createRequire(await realpath(rig)), sqlite = path.dirname(require.resolve('better-sqlite3/package.json')), Database = require('better-sqlite3')
+    const home = path.join(root, 'native'), profile = path.join(root, 'codex'), history = path.join(profile, 'sessions', '2026', '02', '01')
+    const thread = '01234567-89ab-7abc-8abc-0123456789ab', other = '11234567-89ab-7abc-8abc-0123456789ab'
+    const exact = path.join(history, 'rollout-2026-02-01T10-00-00-' + thread + '.jsonl')
+    const sibling = path.join(history, 'rollout-2026-02-01T11-00-00-' + other + '.jsonl')
+    const event = (type: string, data: object) => record('event_msg', { payload: { type, ...data } })
+    const complete = (type: string, text: string, id = thread) => event('item_completed', { thread_id: id, item: { type, content: [{ type: 'text', text }] } })
+    const header = (id: string) => record('session_meta', { payload: { id, history_mode: 'paginated' } })
+    const original = header(thread) + complete('UserMessage', 'EXACT CODEX PROMPT') +
+      complete('AgentMessage', 'CODEX RESPONSE') + complete('UserMessage', 'UNRELATED THREAD DATA', other) +
+      record('response_item', { payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'GENERATED CONTEXT' }] } }) +
+      record('response_item', { payload: { type: 'function_call', name: 'inspect', call_id: 'tool-fixture', arguments: 'PRIVATE ARGS' } })
+    await mkdir(history, { recursive: true }); await mkdir(home); await mkdir(path.join(root, 'node_modules'))
+    await symlink(sqlite, path.join(root, 'node_modules', 'better-sqlite3'))
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: '@openrig/cli', type: 'module' }))
+    await writeFile(exact, original)
+    await writeFile(sibling, header(other) + complete('UserMessage', 'DO NOT FOLLOW NEWER FILE', other))
+    const native = path.join(home, 'openrig.sqlite'), index = path.join(profile, 'state_5.sqlite'), session = 'builder@fixture'
+    await writeFile(path.join(home, 'daemon.json'), JSON.stringify({ host: '127.0.0.1', port: 17433, db: native }))
+    const withDb = (file: string, effect: (db: any) => void) => {
+      const db = new Database(file)
+      try { effect(db) } finally { db.close() }
+    }
+    withDb(native, db => {
+      db.exec('CREATE TABLE rigs(id TEXT, archived_at TEXT); CREATE TABLE nodes(id TEXT, rig_id TEXT, logical_id TEXT, pod_id TEXT, runtime TEXT, account_home TEXT); CREATE TABLE sessions(id TEXT, node_id TEXT, session_name TEXT, status TEXT, resume_type TEXT, resume_token TEXT); CREATE TABLE bindings(node_id TEXT, tmux_session TEXT);')
+      db.prepare('INSERT INTO rigs VALUES (?,NULL)').run('rig')
+      db.prepare('INSERT INTO nodes VALUES (?,?,?,?,?,?)').run('node', 'rig', 'builder', 'pod', 'codex', profile)
+      db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?)').run('occupant', 'node', session, 'running', 'codex_id', null)
+      db.prepare('INSERT INTO bindings VALUES (?,?)').run('node', session)
+    })
+    withDb(index, db => {
+      db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT)')
+      for (const [id, file] of [[thread, exact], [other, sibling]]) db.prepare('INSERT INTO threads VALUES (?,?)').run(id, file)
+    })
+    const row = { rigId: 'rig', rigName: 'fixture', logicalId: 'builder', podId: 'pod', podNamespace: 'dev', canonicalSessionName: session, runtime: 'codex', sessionStatus: 'running' }
+    const cli = path.join(root, 'rig.mjs'), tmux = path.join(root, 'tmux')
+    await writeFile(cli, '#!/usr/bin/env node\nconst arg=process.argv[2];if(arg==="--version")console.log("0.7.29");else if(arg==="ps")console.log(' + JSON.stringify(JSON.stringify([row])) + ');else process.exitCode=1', { mode: 0o700 })
+    await writeFile(tmux, '#!/bin/sh\nprintf "tmux fixture"', { mode: 0o700 })
+    const config = configFrom({ root, instanceHome: home, homePath: root, codexHome: path.join(root, 'unused'), daemonPort: '17433', nodePath: process.execPath, rigPath: cli, tmuxPath: tmux })
+    const host = mockHost({ storage: { 'config.v1': config } })
+    worker = await mountWorker(workerModule, { host })
+    const inventory = await worker.request('pods.list', { source: 'configured' })
+    const id = 'b'.repeat(32), scope = { source: 'configured' as const, runtime: 'codex' as const, instanceKey: inventory.connection.key, podKey: inventory.pods[0].key, seatKey: inventory.seats[0].key, session }
+    const start = () => worker!.request('pi-live.start', { ...scope, id })
+    const read = () => worker!.request('pi-live.read', { id })
+    const setThread = (id: string) => withDb(native, db => db.prepare('UPDATE sessions SET resume_token=?').run(id))
+    assert.equal((await start()).waiting, true)
+    setThread(thread)
+    const initial = await read()
+    assert.deepEqual(initial.events.map(e => [e.kind, e.text]), [['user', 'EXACT CODEX PROMPT'], ['assistant', 'CODEX RESPONSE'], ['tool', '']])
+    assert.equal(JSON.stringify(initial).includes(thread), false)
+    const append = complete('AgentMessage', 'NEW CODEX RECORD')
+    await appendFile(exact, append.slice(0, -1))
+    assert.deepEqual((await read()).events, [])
+    await appendFile(exact, '\n')
+    assert.deepEqual((await read()).events.map(e => e.text), ['NEW CODEX RECORD'])
+    setThread(other)
+    await assert.rejects(read(), /Live Agent stopped/)
+    setThread(thread)
+    withDb(index, db => db.prepare('UPDATE threads SET rollout_path=? WHERE id=?').run(sibling, thread))
+    await assert.rejects(start(), /Live Agent stopped/)
+    withDb(index, db => db.prepare('UPDATE threads SET rollout_path=? WHERE id=?').run(exact, thread))
+    await writeFile(exact, header(other) + complete('UserMessage', 'MISLABELLED FILE', other))
+    await assert.rejects(start(), /Live Agent stopped/)
+    await writeFile(exact, original + append)
+    assert.ok((await start()).events.some(e => e.text === 'EXACT CODEX PROMPT'))
+    withDb(native, db => db.prepare('UPDATE sessions SET id=?').run('replacement-occupant'))
+    await assert.rejects(read(), /Live Agent stopped/)
+    assert.equal(host.callsOf('terminal.sendText').length, 0)
+    assert.equal(host.callsOf('terminal.create').length, 0)
+  } finally {
+    try { await worker?.deactivate() } finally { await rm(root, { recursive: true, force: true }) }
+  }
+})

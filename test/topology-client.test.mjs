@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { topologyClientFixture } from './topology-client-fixture.mjs'
 
-test('Live Agent explicitly opens Pi and fx from inventory, not stale, YAML or unsupported selections', async () => {
+test('Live Agent opens Pi, fx and Codex from inventory, not stale, YAML or unsupported selections', async () => {
   const f = await topologyClientFixture(), calls = []; let allowed = false
   const open = (key, opener) => calls.push([key, opener.id])
   f.piLiveAction(open, () => allowed); f.observe(); await f.flush()
@@ -18,7 +18,11 @@ test('Live Agent explicitly opens Pi and fx from inventory, not stale, YAML or u
   button.click(); assert.deepEqual(calls, [[pi.key, button.id], [fx.key, button.id]])
   f.element('yaml-source').fire('input'); assert.equal(button.disabled, true); button.fire('click'); assert.equal(calls.length, 2)
   f.observe({ members: f.seats.map(s => ({ ...s, runtime: 'codex' })) }); await f.flush()
-  assert.equal(button.hidden, true); assert.equal(button.disabled, true); button.fire('click'); assert.equal(calls.length, 2)
+  assert.equal(button.hidden, false); assert.equal(button.disabled, false)
+  const codex = button.getAttribute('data-live-seat'); button.click()
+  assert.ok(f.seats.some(s => s.key === codex)); assert.deepEqual(calls.at(-1), [codex, button.id]); assert.equal(calls.length, 3)
+  f.observe({ members: f.seats.map(s => ({ ...s, runtime: 'shell' })) }); await f.flush()
+  assert.equal(button.hidden, true); assert.equal(button.disabled, true); button.fire('click'); assert.equal(calls.length, 3)
 })
 test('native topology omits the duplicate status line but flags stale observations without a redraw', async () => {
   const f = await topologyClientFixture(), notice = f.element('notice'), origin = f.element('topology-origin')

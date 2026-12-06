@@ -12,8 +12,8 @@ const MAX_EVENT_BYTES = 64 * 1024
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
 export interface PiLiveCursor { offset: number; skipping: boolean; anchor: string; size: number; mtime: number; ctime: number }
-type FileIdentity = { file: string; dev: string; ino: string }
-const changed = () => new Error('The Pi history changed while following it. Open Live Agent again to verify the seat.')
+type FileIdentity = { file: string; dev: string; ino: string; thread?: string; paginated?: boolean }
+const changed = () => new Error('The history changed while following it. Open Live Agent again to verify the seat.')
 const bounded = (value: unknown, limit: number) => typeof value === 'string' ? value.length <= limit ? value : value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '') + '\n… excerpt' : ''
 const object = (value: unknown): { [name: string]: unknown } | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as { [name: string]: unknown } : undefined
 const blocks = (value: unknown) => Array.isArray(value) ? value.map(object) : []
@@ -86,6 +86,45 @@ export function projectPiRecord(value: unknown, offset: number): PiLiveEvent[] {
   return output
 }
 
+// Prefer the format's actual UI-message events over response_item user data,
+// which can also include generated environment context and injected instructions.
+export function projectCodexRecord(value: unknown, offset: number, thread: string, paginated: boolean): PiLiveEvent[] {
+  const entry = object(value), payload = object(entry?.payload)
+  if (!entry || typeof entry.type !== 'string') throw new Error('Invalid Codex record')
+  if (!payload || (payload.thread_id !== undefined && payload.thread_id !== thread)) return []
+  const time = typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : NaN
+  const one = (kind: PiLiveEvent['kind'], title: string, text = '', toolId?: string): PiLiveEvent[] => [
+    { key: `codex:${offset}`, kind, title, text, ...(Number.isFinite(time) ? { time } : {}), ...(toolId ? { toolId } : {}) }
+  ]
+  const message = (kind: 'user' | 'assistant', text: string) => text.trim() ? one(kind, kind === 'user' ? 'You' : 'Codex', text) : []
+  if (entry.type === 'event_msg') {
+    if (payload.type === 'turn_aborted') return one('marker', 'Turn interrupted')
+    if (!paginated) {
+      if (payload.type === 'user_message') return message('user', bounded(payload.message, 4000))
+      if (payload.type === 'agent_message') return message('assistant', bounded(payload.message, 4000))
+      if (payload.type === 'context_compacted') return one('marker', 'Context compacted')
+    } else if (payload.type === 'item_completed' && payload.thread_id === thread) {
+      const item = object(payload.item)
+      if (item?.type === 'ContextCompaction') return one('marker', 'Context compacted')
+      const role = item?.type === 'UserMessage' || item?.type === 'user_message' ? 'user'
+        : item?.type === 'AgentMessage' || item?.type === 'agent_message' ? 'assistant' : null
+      if (!role || !item) return []
+      const parts = blocks(item.content).map(b => {
+        if (!b) return undefined
+        if (['text', 'Text', 'input_text', 'output_text'].includes(String(b.type))) return { type: 'text', text: b.text }
+        if (['image', 'Image', 'input_image'].includes(String(b.type))) return { type: 'image' }
+        return undefined
+      })
+      return message(role, content(parts))
+    }
+  }
+  if (entry.type === 'response_item') {
+    if (payload.type === 'function_call' || payload.type === 'custom_tool_call') return one('tool', bounded(payload.name, 100) || 'Tool', '', toolKey(payload.call_id))
+    if ((payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') && toolKey(payload.call_id)) return one('result', 'Tool result', '', toolKey(payload.call_id))
+  }
+  return []
+}
+
 async function range(fd: FileHandle, zero: number, length: number, signal: AbortSignal) {
   const bytes = Buffer.alloc(length)
   for (let i = 0; i < length;) {
@@ -130,7 +169,10 @@ export async function readPiLiveTail(identity: FileIdentity, cursor: PiLiveCurso
       if (skipping) { skipping = false; consumed = end + 1; continue }
       if (end === consumed) { consumed++; continue }
       let next: PiLiveEvent[]
-      try { next = projectPiRecord(JSON.parse(decoder.decode(input.subarray(consumed, end))), start + consumed) }
+      try {
+        const entry = JSON.parse(decoder.decode(input.subarray(consumed, end)))
+        next = identity.thread ? projectCodexRecord(entry, start + consumed, identity.thread, identity.paginated === true) : projectPiRecord(entry, start + consumed)
+      }
       catch { skippedRecords++; consumed = end + 1; continue }
       const bytes = Buffer.byteLength(JSON.stringify(next))
       if (next.length && (events.length + next.length > MAX_ROWS || responseBytes + bytes > MAX_EVENT_BYTES)) {

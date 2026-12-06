@@ -14,6 +14,7 @@ interface View {
 }
 interface Selection { scope: PiLiveScope; label: string }
 interface Follow extends Selection { id: string; cancel: AbortController; waiting?: boolean; preview?: symbol; timer?: ReturnType<typeof setTimeout> }
+const labelFor = (runtime: PiLiveScope['runtime']) => runtime === 'codex' ? 'Codex' : runtime === 'fx' ? 'fx' : 'Pi'
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 
 /** Follow one selection. Scope changes and visibility loss discard both rows and late replies. */
@@ -46,10 +47,10 @@ export function createPiLiveController(request: Request | null, view: View, matc
     sync()
     if (!request || follow !== current) return
     const { runtime, ...scope } = current.scope
-    const fx = runtime === 'fx', runtimeLabel = fx ? 'fx' : 'Pi'
+    const fx = runtime === 'fx', runtimeLabel = labelFor(runtime)
     const preview = !starting && fx ? current.preview : undefined
     try {
-      const input = starting ? { ...scope, ...(fx ? { runtime } : {}), id: current.id } : { id: current.id, ...(preview ? { preview: true } : {}) }
+      const input = starting ? { ...scope, ...(runtime && runtime !== 'pi' ? { runtime } : {}), id: current.id } : { id: current.id, ...(preview ? { preview: true } : {}) }
       const batch = await request(starting ? 'pi-live.start' : 'pi-live.read', input, { signal: current.cancel.signal, timeoutMs: starting ? 60000 : 55000 }) as PiLiveBatch
       sync()
       if (follow !== current) return
@@ -83,7 +84,7 @@ export function createPiLiveController(request: Request | null, view: View, matc
     if (!request || !matchesScope(scope) || !visible() || !canOpen()) return false
     end(); selection = { scope, label }
     const current = { ...selection, id: makeId(), cancel: new AbortController() }
-    follow = current; reset(current); view.status(`Verifying the selected ${scope.runtime === 'fx' ? 'fx' : 'Pi'} seat…`)
+    follow = current; reset(current); view.status(`Verifying the selected ${labelFor(scope.runtime)} seat…`)
     void poll(current, true); return true
   }
   return { open, close, sync, toggleTerminalPreview, resume: () => selection ? open(selection.scope, selection.label) : false }

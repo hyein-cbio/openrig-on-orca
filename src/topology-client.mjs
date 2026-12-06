@@ -13,12 +13,12 @@ let piLiveAction = null, piLiveAvailable = () => false
 export function setPiLiveAction(action, available) { piLiveAction = action; piLiveAvailable = available; updatePiLiveControl() }
 function liveNode() {
   const node = model?.source === 'inventory' && model.nodes.find(n => n.key === selectedKey)
-  return node && (node.runtime === 'pi' || node.runtime === 'fx') ? node : null
+  return node && (['pi', 'fx', 'codex'].includes(node.runtime)) ? node : null
 }
 function canOpenLive(node) { return Boolean(node && piLiveAction && !dirty && !pendingRender && piLiveAvailable(node.key)) }
 function updatePiLiveControl() {
   const node = liveNode(), live = $('topology-pi-live')
-  const runtime = node?.runtime === 'fx' ? 'fx' : 'Pi'
+  const runtime = node?.runtime === 'codex' ? 'Codex' : node?.runtime === 'fx' ? 'fx' : 'Pi'
   live.hidden = !(node && piLiveAction)
   live.setAttribute('data-live-seat', node?.key || '')
   live.disabled = !canOpenLive(node)

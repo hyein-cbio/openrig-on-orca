@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { appendFile, mkdtemp, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises'
-import { projectPiRecord, readPiLiveTail } from './pi-live-tail'
+import { projectCodexRecord, projectPiRecord, readPiLiveTail } from './pi-live-tail'
 import { PiLiveSessions } from './pi-live-session'
 import { createPiLiveController } from './pi-live-controller'
 import type { PiLiveBatch, PiLiveScope } from './protocol'
@@ -22,6 +22,19 @@ async function fixture<T>(fn: (file: string, identity: { file: string; dev: stri
     return await fn(file, { file, dev: String(dev), ino: String(ino) })
   } finally { await rm(root, { recursive: true, force: true }) }
 }
+
+test('Codex rollout formats show recorded UI messages without duplicating injected context or exposing tool payloads', () => {
+  const thread = 'fixture-thread', event = (payload: object) => ({ type: 'event_msg', payload })
+  const legacy = event({ type: 'user_message', message: 'Actual prompt' })
+  assert.deepEqual(projectCodexRecord(legacy, 1, thread, false).map(row => row.text), ['Actual prompt'])
+  assert.deepEqual(projectCodexRecord(legacy, 1, thread, true), [])
+  const complete = (thread_id: string) => event({ type: 'item_completed', thread_id, item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'Reply' }] } })
+  assert.deepEqual(projectCodexRecord(complete(thread), 2, thread, true).map(row => [row.kind, row.text]), [['assistant', 'Reply']])
+  assert.deepEqual(projectCodexRecord(complete('some-other-thread'), 2, thread, true), [])
+  assert.deepEqual(projectCodexRecord({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Injected' }] } }, 3, thread, false), [])
+  const output = projectCodexRecord({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'call', output: 'Private output' } }, 4, thread, true)
+  assert.deepEqual(output.map(row => [row.kind, row.toolId, row.text]), [['result', 'call', '']])
+})
 
 test('Pi Live projects typed rows, excludes system/tool details and substitutes images', () => {
   const projected = projectPiRecord(msg('assistant', { model: 'pi-model', content: [

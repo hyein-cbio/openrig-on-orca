@@ -27,10 +27,10 @@
     "scripts/build-visualizer.mjs": "d3dac48fbf8591918f6746418fd4ae91039ef1f86b1bdc9eed2f10aa62d50895",
     "scripts/visualizer-inputs.mjs": "a250ab90f108e80e0ecba5614b261e4635a057e00e4fc036da9613da19c064c0",
     "src/example-story.mjs": "a384d642674d6becf1df0a7054038fdb43c5d5c37ed669f224e1f06a161d5f2f",
-    "src/pi-live-controller.ts": "d8c5e46c493e3096957157cfcd50bb6ff69dd4c0e370c2d8a7a99d446d0cb854",
-    "src/pi-live-view.ts": "d43a3c11c7c25d7b565e499b92b4955ee8393cf095e6a5385adf6663d1abbb26",
+    "src/pi-live-controller.ts": "a8cf10e50ef159d2a95bd8c82d670a3a52c6ccc068c9f891d67c9b6b8fdc0774",
+    "src/pi-live-view.ts": "1b0f3ca4c685ac46d06302261df1f40504e8f0f01f3aeb447d9440a44cf11ba8",
     "src/pi-live.css": "30573a65bdff25e02e998c2d2af52b7b1e297a983013edb49329bfcd628f2116",
-    "src/plugin-client.mjs": "69156d541314f49b4a4933bc64c9494c2e76a50ee28246ffafd72c3e836dbc64",
+    "src/plugin-client.mjs": "806f1c57e43faabed1872c5af96b538e89567a90c6a5435d7b182f5432b7065a",
     "src/plugin-state.mjs": "6fb2583260790ddecb0e0ecda9526ce7d7b3565f7328a2c316cc1c228802f563",
     "src/plugin.css": "3a5c0dabaf768f30680fc0bc78ad4c8e90fdee9784fa9b881515b7a0cb0500ca",
     "src/plugin.html": "064a25fe418f37fb88d04a2a962febb13463f9b6fb39df59f56118de1e23102f",
@@ -38,8 +38,8 @@
     "src/refresh-loop.mjs": "061edd817b0b7e6377c07daf342b8cd5fdbaac0890e131977c6e429d06e12fb6",
     "src/report-preview.mjs": "e477a0598d0e2f7c3b8063edf5b831ab5501f7d0bd8f75978aa44e74700d5604",
     "src/seat-instructions.mjs": "02a2ffe828246f42bc08614f99f867ff48a42d21cbb9251577b66cbab889b31e",
-    "src/seat-tasks.mjs": "763c0391ce8cb8d64347d3d99df08a3512cc71f597b5bf2b10448092a9b4a224",
-    "src/topology-client.mjs": "1e2357bd67f7e3ec9fd80a8a361eaf476d1adb19edcbd3c9cadf23be603ae8ba",
+    "src/seat-tasks.mjs": "e163eebd3ea9dc4e3a86e0fa8ba3b070d78ffa096efa2c2c4e58afaf72529a44",
+    "src/topology-client.mjs": "fceeed8b057453909ec8ef3975023aa98ab55d4ddfb4a47e49a3041c21d3c6e4",
     "src/topology-view.mjs": "ec3ee814fd047308b171ed882b9bb25cdeeb5be281e1f9ef794f21b6ed1e10dc",
     "src/topology.css": "e228abc4c99d188c775de0f18cfbbd02e867c96c5440a25c6303e520b1276027",
     "src/topology.html": "38e5db906f559ffd487ae1e07020b53179583b2c7a0b18ac820946ac4bafceb0",
@@ -66,7 +66,7 @@
     {
       "path": "app.mjs",
       "bytes": 261,
-      "sha256": "270c82b9f12ed5e8e3325198a654280705415e460c235063e37009cfcd5757b5"
+      "sha256": "bd079d0e94c6a1f913424fb8c73b2293d8d1dc54d888eb9b7e798993874a712d"
     },
     {
       "path": "architecture-WOLXFQ4H-MCNXYRCZ.mjs",
@@ -179,14 +179,14 @@
       "sha256": "55906327a70d9150440f8f2c4831741b035f96bf1c053e28747998017decc599"
     },
     {
+      "path": "chunk-EOBUNJ62.mjs",
+      "bytes": 20990,
+      "sha256": "3b1a8154dac749ced81f3579adf849d4d0b43502a4c9e504bc0d0a2802e370d3"
+    },
+    {
       "path": "chunk-FDK5EHCI.mjs",
       "bytes": 5932,
       "sha256": "e784e77ff5bc712ecf691482e94a1cdf2e97ab299ffc13ddd25f5d949744f66c"
-    },
-    {
-      "path": "chunk-FJ5DJPZI.mjs",
-      "bytes": 20958,
-      "sha256": "16177cd04ce4e312f6690805dd864ffb66c1b74a838214eda3b5036d48074d11"
     },
     {
       "path": "chunk-FVYGMS3L.mjs",
@@ -1260,8 +1260,8 @@
     },
     {
       "path": "workspace.mjs",
-      "bytes": 68838,
-      "sha256": "e839342b89ca42745544aba9d0561c5093d03dd88b8f3206db08b35e3e3a32d2"
+      "bytes": 69062,
+      "sha256": "c216d20c7875548224d41848a9ab41d13cc2eb586fef5d8eaddb26dd1680169b"
     },
     {
       "path": "xychartDiagram-GGNKY7IX-YHOHZ4UE.mjs",

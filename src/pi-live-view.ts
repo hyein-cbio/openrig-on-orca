@@ -35,8 +35,9 @@ export function createPiLiveView(root: HTMLElement) {
     resetHeldFocus = label !== null && root.contains(root.ownerDocument.activeElement)
     root.hidden = label === null; target.textContent = label ?? ''
     const fx = runtime === 'fx'
-    runtimeBadge.textContent = fx ? 'NATIVE FX / READ ONLY' : 'NATIVE PI / READ ONLY'
-    scroll?.setAttribute('aria-label', fx ? 'Completed fx turns' : 'Pi transcript')
+    const codex = runtime === 'codex'
+    runtimeBadge.textContent = fx ? 'NATIVE FX / READ ONLY' : codex ? 'NATIVE CODEX / READ ONLY' : 'NATIVE PI / READ ONLY'
+    scroll?.setAttribute('aria-label', fx ? 'Completed fx turns' : codex ? 'Codex transcript' : 'Pi transcript')
     completed.textContent = fx ? 'Completed turns only, not live typing.' : 'Completed records only.'
     previewButton.hidden = !fx; setPreview(false)
     transcript.clear(); skipped = 0; omitted = false

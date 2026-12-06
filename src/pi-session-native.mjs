@@ -83,7 +83,7 @@ export async function validatePiFile(identity, home) {
   } finally { await handle.close() }
 }
 
-async function selectedDatabase(home, port) {
+export async function selectedDatabase(home, port) {
   const database = path.join(home, 'openrig.sqlite'), record = await smallJson(path.join(home, 'daemon.json'))
   const info = await lstat(database)
   if (!info.isFile() || record?.port !== Number(port) || typeof record?.db !== 'string' || !path.isAbsolute(record.db) || await realpath(record.db) !== database) invalid('The selected Native daemon database could not be verified as this home’s standard database.')

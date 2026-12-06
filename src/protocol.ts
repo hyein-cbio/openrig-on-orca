@@ -1,5 +1,5 @@
 import type { DEFAULT_CONFIG } from './runtime.mjs'
-export interface PiLiveScope { source: 'tui' | 'configured'; instanceKey: string; podKey: string; seatKey: string; session: string; runtime?: 'pi' | 'fx' }
+export interface PiLiveScope { source: 'tui' | 'configured'; instanceKey: string; podKey: string; seatKey: string; session: string; runtime?: 'pi' | 'fx' | 'codex' }
 export interface PiLiveEvent {
   key: string; kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'result' | 'shell' | 'error' | 'marker'
   title: string; text: string; time?: number; toolId?: string; error?: boolean
