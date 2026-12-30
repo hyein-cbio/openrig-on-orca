@@ -7,7 +7,7 @@
   "overrides": {
     "@openrig/cli": {
       "@hono/node-server": "2.1.11",
-      "tar": "8.0.2"
+      "tar": "8.2.3"
     }
   }
 }
