@@ -2,12 +2,11 @@
   "name": "openrig-for-orca-managed-runtime",
   "private": true,
   "dependencies": {
-    "@openrig/cli": "0.7.13"
+    "@openrig/cli": "0.8.7"
   },
   "overrides": {
-    "@openrig/cli": {
-      "@hono/node-server": "2.1.11",
-      "tar": "8.2.3"
-    }
+    "@hono/node-server": "2.1.11",
+    "tar": "8.2.3",
+    "ws": "8.23.4"
   }
 }

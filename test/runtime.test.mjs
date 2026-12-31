@@ -185,10 +185,10 @@ test('a PATH rig newer than the managed pin wins; otherwise the managed copy is 
     assert.deepEqual(await select(), { rig: null, source: null })
     const managed = managedRigPath(config)
     await mkdir(path.dirname(managed), { recursive: true })
-    await writeFile(managed, "console.log('0.7.13 (managed)')\n")
+    await writeFile(managed, "console.log('0.8.7 (managed)')\n")
     // A missing node_modules/.bin link must not hide the managed package entry.
     assert.deepEqual(await select(), { rig: managed, source: 'managed' })
-    await external('0.7.28')
+    await external('0.8.8')
     assert.deepEqual(await select(), { rig: path.join(bin, 'rig'), source: 'path' })
     for (const version of ['0.7.13', '0.7.12', 'not-a-version']) {
       await external(version)
@@ -204,10 +204,10 @@ test('a PATH rig newer than the managed pin wins; otherwise the managed copy is 
     assert.deepEqual(await select({ rigPath: '/does-not-exist' }), { rig: null, source: 'configured' }, 'an explicit rigPath never falls back')
     // Discovery reports the selected rig and version; a fake rig first on PATH keeps this independent of the host.
     await mkdir(path.dirname(managed), { recursive: true })
-    await writeFile(managed, "console.log('0.7.13 (managed)')\n")
-    await external('0.7.28')
+    await writeFile(managed, "console.log('0.8.7 (managed)')\n")
+    await external('0.8.8')
     const discovered = await discover(config, { baseEnv: { HOME: dir, PATH: `${bin}:/usr/bin:/bin` }, platform: 'linux', arch: 'x64' })
-    assert.equal(discovered.rigSource, 'path'); assert.equal(discovered.rigVersion, '0.7.28 (external)')
+    assert.equal(discovered.rigSource, 'path'); assert.equal(discovered.rigVersion, '0.8.8 (external)')
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
@@ -227,25 +227,25 @@ test('a newer PATH rig with unusable SQLite falls back to a verified managed rig
   await mkdir(external)
   await writeFile(path.join(managedPackage, 'package.json'), '{"name":"@openrig/cli"}')
   await writeFile(sqlite(managedPackage), workingBinding)
-  await writeFile(managed, "console.log('0.7.13 (managed)')\n")
-  await writeFile(shim, "#!/bin/sh\nprintf '0.7.28 (external)\\n'\n", { mode: 0o755 })
+  await writeFile(managed, "console.log('0.8.7 (managed)')\n")
+  await writeFile(shim, "#!/bin/sh\nprintf '0.8.8 (external)\\n'\n", { mode: 0o755 })
   await writeFile(tmux, "#!/bin/sh\nprintf 'tmux 3.8\\n'\n", { mode: 0o755 })
   const scan = (extra = {}) => discover({ ...config, ...extra }, { baseEnv: { HOME: dir, PATH: '' } })
   const state = result => [result.tools.rig, result.rigSource, result.rigVersion, result.sqlite.status, result.installed]
-  const managedReady = [managed, 'managed', '0.7.13 (managed)', 'ready', true]
+  const managedReady = [managed, 'managed', '0.8.7 (managed)', 'ready', true]
 
   assert.deepEqual(state(await scan()), managedReady, 'a shim outside its package cannot be verified')
-  assert.deepEqual(state(await scan({ rigPath: shim })), [shim, 'configured', '0.7.28 (external)', 'unverified', false])
+  assert.deepEqual(state(await scan({ rigPath: shim })), [shim, 'configured', '0.8.8 (external)', 'unverified', false])
   await writeFile(path.join(external, 'package.json'), '{"name":"@openrig/cli"}')
   await mkdir(path.dirname(sqlite(external)), { recursive: true })
   await writeFile(sqlite(external), 'throw new Error("SQLite load failed")\n')
   assert.deepEqual(state(await scan()), managedReady, 'a failed SQLite load also triggers fallback')
 
   await rm(sqlite(managedPackage))
-  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'failed', false])
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.8.8 (external)', 'failed', false])
   await writeFile(sqlite(managedPackage), workingBinding)
   await writeFile(sqlite(external), workingBinding)
-  assert.deepEqual(state(await scan()), [shim, 'path', '0.7.28 (external)', 'ready', true])
+  assert.deepEqual(state(await scan()), [shim, 'path', '0.8.8 (external)', 'ready', true])
 })
 
 test('native Windows is refused rather than trying POSIX commands', async () => {

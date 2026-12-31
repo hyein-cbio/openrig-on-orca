@@ -77,7 +77,7 @@ test('Intel tmux preflight discovers user-local tools without relying on an inte
 test('Intel report strengthens only the additional validation path and rejects missing native evidence', () => {
   const report = { host: { platform: 'darwin', arch: 'x64' }, runtime: { nodeArch: 'x64', worker: { platform: 'darwin', arch: 'x64' }, sqlite: 'ready' },
     exitCode: 0, checks: [...LIVE_CHECKS, 'install-opened', 'first-install'].map(id => ({ id })),
-    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.7.13' }, visual: 'captured-seeded-profile' }
+    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.8.7' }, visual: 'captured-seeded-profile' }
   assertIntelReport(report, { install: true })
   for (const changed of [{ host: undefined }, { runtime: undefined }, { runtime: { ...report.runtime, nodeArch: 'arm64' } }, { runtime: { ...report.runtime, sqlite: 'failed' } }]) {
     assert.throws(() => assertIntelReport({ ...report, ...changed }))
@@ -213,7 +213,7 @@ test('Intel report validation enforces native host, worker, SQLite, install chec
     runtime: { nodeArch: 'x64', worker: { platform: 'darwin', arch: 'x64' }, sqlite: 'ready' },
     exitCode: 0,
     checks: LIVE_CHECKS.map(id => ({ id })),
-    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.7.13' },
+    versions: { node: 'v22.23.4', selectedNode: 'v22.23.4', orca: ORCA.version, openrig: '0.8.7' },
     visual: 'captured-seeded-profile'
   }
   assertIntelReport(base, { install: false })

@@ -129,7 +129,7 @@ test('OpenRig install is pinned, private, reviewed and does not run rig setup', 
   assert.ok(plan.warnings.some(w => w.includes('native SQLite') && w.includes('SHA-512')))
 })
 
-test('the managed runtime lockfile pins OpenRig 0.7.13 and every dependency to registry bytes', async () => {
+test('the managed runtime lockfile pins OpenRig 0.8.7 and every dependency to registry bytes', async () => {
   const manifest = JSON.parse(await readFile(new URL('../managed-runtime/package.json', import.meta.url), 'utf8'))
   const lock = JSON.parse(await readFile(new URL('../managed-runtime/package-lock.json', import.meta.url), 'utf8'))
   assert.deepEqual(manifest.dependencies, { '@openrig/cli': OPENRIG_VERSION })
@@ -137,11 +137,13 @@ test('the managed runtime lockfile pins OpenRig 0.7.13 and every dependency to r
   assert.deepEqual(lock.packages[''].dependencies, manifest.dependencies)
   assert.equal(lock.packages['node_modules/@openrig/cli'].version, OPENRIG_VERSION)
   // Check the copy resolved by OpenRig, including a nested copy that could shadow a patched root dependency.
-  for (const dependency of ['tar', '@hono/node-server']) {
-    const pin = manifest.overrides['@openrig/cli'][dependency]
+  // Every copy in the tree, nested ones included, must resolve to the security override.
+  for (const dependency of ['@hono/node-server', 'tar', 'ws']) {
+    const pin = manifest.overrides[dependency]
     assert.match(pin, /^\d+\.\d+\.\d+$/)
-    const entry = lock.packages[`node_modules/@openrig/cli/node_modules/${dependency}`] ?? lock.packages[`node_modules/${dependency}`]
-    assert.equal(entry.version, pin, `${dependency} must resolve to the security override`)
+    const copies = Object.entries(lock.packages).filter(([name]) => name.endsWith(`node_modules/${dependency}`))
+    assert.ok(copies.length > 0, `${dependency} is in the lockfile`)
+    for (const [name, entry] of copies) assert.equal(entry.version, pin, `${name} must resolve to the security override`)
   }
   const entries = Object.entries(lock.packages).filter(([name]) => name)
   assert.ok(entries.length > 100)
