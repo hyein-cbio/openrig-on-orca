@@ -4,9 +4,9 @@ import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-export const OPENRIG_VERSION = '0.7.13'
+export const OPENRIG_VERSION = '0.8.7'
 /** Releases whose `rig bundle create/inspect` output was verified for the frozen launch review. */
-export const LAUNCH_REVIEW_VERSIONS = ['0.7.13', '0.7.28']
+export const LAUNCH_REVIEW_VERSIONS = ['0.7.13', '0.7.28', '0.8.7']
 export const DEFAULT_ROOT = path.join(homedir(), '.local', 'share', 'openrig-for-orca')
 export const PROVIDERS = ['none', 'claude', 'codex', 'both']
 export const DEFAULT_CONFIG = {
